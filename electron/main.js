@@ -36,6 +36,12 @@ else {
       // AI · 구글 호출은 Chromium 네트워크(net.fetch)로 → Windows 의 회사 프록시 · 인증서 설정을 그대로 따른다
       fetch: (url, init) => net.fetch(url, init),
       update: up,
+      // 21차: 작업지시서 자동 반영 — 파일 고르기 (엑셀 · 구글 연동 → 엑셀 업로드의 [파일 고르기…])
+      pickFile: async (cur) => {
+        const o = { title: '작업지시서 정리 파일 / File 작업지시서', defaultPath: cur || undefined, properties: ['openFile'], filters: [{ name: 'Excel', extensions: ['xlsx', 'xlsm', 'xls'] }] };
+        const r = win && !win.isDestroyed() ? await dialog.showOpenDialog(win, o) : await dialog.showOpenDialog(o);
+        return r.canceled || !r.filePaths[0] ? null : r.filePaths[0];
+      },
     });
     buildMenu(cfg);
     win = new BrowserWindow({ width: 1480, height: 920, minWidth: 1100, minHeight: 700, backgroundColor: '#F2F3F5',

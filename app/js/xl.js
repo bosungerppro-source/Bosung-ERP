@@ -37,9 +37,11 @@
     return M;
   }
   XL.matrix = matrix;
+  /** 엑셀 파일 내용 (바이트) → 통합 문서. 21차: 작업지시서 자동 반영 (서버가 읽어 준 파일) 도 같은 방식으로 */
+  XL.readBuf = (u8) => XLSX().read(u8, { type: 'array', cellNF: true, cellDates: false, cellStyles: false, cellFormula: false, sheetRows: 40000, bookVBA: false });
   XL.readFile = async function (file) {
     const buf = await file.arrayBuffer();
-    return XLSX().read(new Uint8Array(buf), { type: 'array', cellNF: true, cellDates: false, cellStyles: false, cellFormula: false, sheetRows: 40000, bookVBA: false });
+    return XL.readBuf(new Uint8Array(buf));
   };
   const norm = (s) => String(s === null || s === undefined ? '' : s).normalize('NFD').replace(/[̀-ͯ]/g, '').normalize('NFC').replace(/đ/g, 'd').replace(/Đ/g, 'D').toLowerCase().replace(/[^a-z0-9가-힣]+/g, '');
   XL.norm = norm;
@@ -342,12 +344,21 @@
     const one = L('PO · 품번 기준 갱신 · 추가', 'Cập nhật · thêm theo PO · mã');
     return this.mode === 'all' || similarPo(this.rows, this.keys, batchBase(this)).length ? { upsert: one + L(' (같은 수주로 보이는 줄은 빼고)', ' (bỏ dòng giống đơn có sẵn)'), all: L('비슷한 줄도 넣기', 'Thêm cả dòng giống') } : { upsert: one };
   }
+  // 21차 (1.16.0): 19번째 칸 (Rate) 뒤는 머리글로 찾는다 — 작업지시서 정리 파일 (20칸: … Checking · Rate · mark) 은 20번째 칸이 mark,
+  //   생산관리 파일 (23칸) 은 Packed · Diff · Y/N · Mark. 예전에는 칸 위치가 고정이라 작업지시서의 mark 를 포장수량으로 읽어 0 으로 덮었다
+  //   (12-02 사본 시험: 포장수량 2,016 → 0) · mark 는 못 읽음. 머리글에 이름이 없으면 예전 위치 (그 위치에 다른 칸 이름이 있으면 그 칸은 없음)
+  const PO_TAIL = { packed: [19, /^(packed|포장)/i], diff: [20, /^diff/i], yn: [21, /^y\s*\/?\s*n$/i], mark: [22, /^(mark|remark|비고)/i] };
+  const poTail = (hdr) => { const at = {}; const name = (h) => (typeof h === 'string' ? h.trim() : '');
+    Object.keys(PO_TAIL).forEach(k => { const [def, re] = PO_TAIL[k]; const i = hdr.findIndex((h, ci) => ci > 18 && re.test(name(h)));
+      at[k] = i >= 0 ? i : (Object.keys(PO_TAIL).some(g => g !== k && PO_TAIL[g][1].test(name(hdr[def]))) ? -1 : def); });
+    return at; };
   D('po', (n, M) => findRow(M, r => hasCell(r, /^Po No$/i) && hasCell(r, /^kind goods$/i), 0, 6) >= 0, (M) => {
-    const hi = findRow(M, r => hasCell(r, /^Po No$/i), 0, 6); const rows = [];
+    const hi = findRow(M, r => hasCell(r, /^Po No$/i), 0, 6); const rows = []; const at = poTail(M[hi] || []); const col = (r, k) => (at[k] >= 0 ? S(r, at[k]) : undefined);
     for (let i = hi + 1; i < M.length; i++) {
       const r = M[i]; if (!S(r, 0) || !isoRe.test(String(S(r, 0)))) continue;
       rows.push(pick({ date: S(r, 0), condition: T(S(r, 1)), customer: T(S(r, 2)), country: T(S(r, 3)), market: T(S(r, 4)), po_no: T(S(r, 5)), po_no2: T(S(r, 6)), item_no: T(S(r, 7)), manila_no: T(S(r, 8)), kind: fixDiv(T(S(r, 9))), color: T(S(r, 10)),
-        rfid: T(S(r, 11)), kind2: T(S(r, 12)), color2: T(S(r, 13)), pcs: N(S(r, 14)) || 0, sets: N(S(r, 15)) || 0, cs: N(S(r, 16)) || 0, due: T(S(r, 17)), rate: N(S(r, 18)), packed: N(S(r, 19)) || 0, diff: N(S(r, 20)), yn: T(S(r, 21)), mark: T(S(r, 22)) }));
+        rfid: T(S(r, 11)), kind2: T(S(r, 12)), color2: T(S(r, 13)), pcs: N(S(r, 14)) || 0, sets: N(S(r, 15)) || 0, cs: N(S(r, 16)) || 0, due: T(S(r, 17)), rate: N(S(r, 18)),
+        packed: at.packed >= 0 ? N(col(r, 'packed')) || 0 : undefined, diff: N(col(r, 'diff')), yn: T(col(r, 'yn')), mark: T(col(r, 'mark')) }));
     }
     const noPo = rows.filter(r => !String(r.po_no || '').trim());
     const out = [{ table: 'po', rows: rows.filter(r => String(r.po_no || '').trim()), mode: 'upsert', keys: PO_KEYS, after: lockPcs, label: L('수주 (PO) 목록', 'Danh sách PO'),
@@ -466,9 +477,15 @@
     const rows = []; for (let i = 1; i < M.length; i++) { const r = M[i]; if (!S(r, 0) || !S(r, 1)) continue; rows.push(pick({ retail_no: T(S(r, 0)), color_code: T(S(r, 1)), color_name: T(S(r, 2)), division: T(S(r, 3)), n_colors: N(S(r, 4)), kind: T(S(r, 5)), nose_code: T(S(r, 8)), nose_color: T(S(r, 9)), refill_code: T(S(r, 10)), refill_color: T(S(r, 11)), barrel_code: T(S(r, 12)), barrel_color: T(S(r, 13)), holder: T(S(r, 14)), spoon: T(S(r, 15)) })); }
     return [{ table: 'bom', rows, mode: 'upsert', label: L('BOM (색상별)', 'BOM theo màu') }];
   });
-  D('item_bom', (n, M) => findRow(M, r => hasCell(r, /^Item$/) && hasCell(r, /^Manila$/i) && hasCell(r, /^Rfid$/i), 0, 4) >= 0, (M) => {
-    const rows = []; for (let i = 1; i < M.length; i++) { const r = M[i]; if (S(r, 2) && !/^Item$/.test(S(r, 2))) rows.push(pick({ item: T(S(r, 2)), manila: T(S(r, 3)), kind: T(S(r, 4)), colors: N(S(r, 5)), rfid: T(S(r, 6)), kind2: T(S(r, 7)), cs: N(S(r, 8)) })); }
-    return [{ table: 'item_bom', rows, mode: 'upsert', label: L('품목 구성 (Item BOM)', 'Item BOM') }];
+  // 21차 (1.16.0): 칸은 머리글의 Item 위치부터 (BOM 파일 = C열, 작업지시서 정리 파일의 '아이템표' = A열 — 예전에는 C열 고정이라 아이템표를 2칸 밀려 읽음).
+  //   아이템표 (주인님 품번 표: 모델·품명 · 속포장 · 확인할 점 · 출처 칸이 더 있음) 는 기본으로 넣지 않는다 — 품목 구성을 이 표로 바꿀 때만 체크
+  const itemHdr = (r) => hasCell(r, /^Item$/) && hasCell(r, /^Manila$/i) && hasCell(r, /^Rfid$/i);
+  D('item_bom', (n, M) => findRow(M, itemHdr, 0, 4) >= 0, (M, ctx) => {
+    const hi = findRow(M, itemHdr, 0, 4); const c = M[hi].findIndex(x => typeof x === 'string' && /^Item$/.test(x)); const rows = [];
+    for (let i = hi + 1; i < M.length; i++) { const r = M[i]; if (S(r, c) && !/^Item$/.test(S(r, c))) rows.push(pick({ item: T(S(r, c)), manila: T(S(r, c + 1)), kind: T(S(r, c + 2)), colors: N(S(r, c + 3)), rfid: T(S(r, c + 4)), kind2: T(S(r, c + 5)), cs: N(S(r, c + 6)) })); }
+    const own = /아이템표/.test(String((ctx && ctx.sheet) || '')) || hasCell(M[hi], /^(출처|확인할 점|모델·품명)$/);
+    return [Object.assign({ table: 'item_bom', rows, mode: 'upsert', label: L('품목 구성 (Item BOM)', 'Item BOM') },
+      own ? { include: false, note: L('작업지시서 정리 파일의 아이템표 — 품목 구성을 이 표로 바꿀 때만 체크하세요', 'Bảng mã hàng của file 작업지시서 — chỉ chọn khi muốn thay Item BOM bằng bảng này') } : {})];
   });
   D('products', (n, M) => findRow(M, r => hasCell(r, /^Color name$/i) && hasCell(r, /Group Code/i), 0, 6) >= 0, (M) => {
     const rows = []; for (let i = 4; i < M.length; i++) { const r = M[i]; if (S(r, 1) && S(r, 2) && /^[A-Za-z]/.test(S(r, 1))) rows.push(pick({ code: T(S(r, 1)), color_name: T(S(r, 2)), group_code: T(S(r, 3)), kind: T(S(r, 4)), version: T(S(r, 5)), nose_code: T(S(r, 6)), refill_code: T(S(r, 7)), barrel_code: T(S(r, 8)), grp: T(S(r, 9)), sku: T(S(r, 10)), remarks: T(S(r, 11)) })); }
@@ -800,6 +817,9 @@
     });
     return jobs;
   };
+
+  // 21차 (1.16.0): 작업지시서 자동 반영 (woauto.js) 이 수주 업로드와 같은 규칙 (같은 줄 찾기 · 같은 수주로 보이는 줄 · PO 없는 줄 · ERP 에서 고친 칸) 을 쓰게
+  XL.po = { keys: PO_KEYS, kv, isNone, hasItem, similar: similarPo, matchNone: matchPoNone, lockPcs, same: poSame };
 
   // ---------------- apply ----------------
   XL.apply = function (job) {

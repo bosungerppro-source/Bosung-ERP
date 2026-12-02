@@ -193,6 +193,78 @@ function createBackup(dataDir, store, googleHosts, doFetch) {
   };
 }
 
+/** 21차 (1.16.0): 작업지시서 자동 반영 — 이 PC 의 작업지시서 정리 파일. 경로 · 켜기 · 기록은 PC 마다 (<data>/wo.json, 구글 공유 안 함).
+    서버는 파일을 읽어 주고 (바뀜 = 수정 시각 · 크기, 내용 지문 = sha256), 반영 전 수주 표를 백업하고 (<data>/backup/wo, 30개), 기록 (20개, 되돌리기용) 만 한다.
+    엑셀 읽기 · 수주 반영은 화면 (app/js/woauto.js) 이 엑셀 업로드와 같은 규칙으로 한다 */
+function createWatch(dataDir, opts) {
+  const file = path.join(dataDir, 'wo.json'); const bdir = path.join(dataDir, 'backup', 'wo');
+  const cfg = () => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { return {}; } };
+  const save = (c) => { const tmp = file + '.tmp'; fs.writeFileSync(tmp, JSON.stringify(c)); fs.renameSync(tmp, file); };
+  const stat = (f) => { try { const s = fs.statSync(f); if (!s.isFile()) return { exists: false }; const m = Math.round(s.mtimeMs); return { exists: true, mtimeMs: m, size: s.size, sig: m + ':' + s.size }; } catch (e) { return { exists: false }; } };
+  const brief = (h) => (h ? { at: h.at, sig: h.sig, hash: h.hash, name: h.name, result: h.result || null, undone: h.undone || null, checked: h.checked || null } : null);
+  const fail = (code, msg) => { const e = new Error(msg); e.code = code; return e; };
+  const stamp = () => { const d = new Date(); const p2 = (n) => String(n).padStart(2, '0'); return d.getFullYear() + '-' + p2(d.getMonth() + 1) + '-' + p2(d.getDate()) + '_' + p2(d.getHours()) + p2(d.getMinutes()) + p2(d.getSeconds()) + '_' + String(d.getMilliseconds()).padStart(3, '0'); };
+  let claim = null;
+  const W = {
+    status() {
+      const c = cfg(); const s = c.file ? stat(c.file) : { exists: false };
+      return Object.assign({ on: !!c.on, file: c.file || '', name: c.file ? path.basename(c.file) : '', last: brief(c.last), error: c.error || null,
+        history: (c.history || []).slice(-10).reverse().map(brief), picker: !!opts.pickFile }, s);
+    },
+    lastKeys() { const c = cfg(); return (c.last && c.last.keys) || null; },
+    set(o) {
+      const c = cfg();
+      if (o.file !== undefined) {
+        const f = String(o.file || '').trim().replace(/^"(.*)"$/, '$1');   // 탐색기의 '경로로 복사' 는 따옴표가 붙는다
+        if (f) {
+          if (!path.isAbsolute(f)) throw fail(400, '파일 전체 경로를 넣으세요 (예: D:\\업무\\작업지시서 정리.xlsx) / Nhập đường dẫn đầy đủ của file');
+          if (!/\.(xlsx|xlsm|xls)$/i.test(f)) throw fail(400, '엑셀 파일 (.xlsx · .xlsm · .xls) 만 됩니다 / Chỉ nhận file Excel');
+          if (!stat(f).exists) throw fail(400, '파일이 없습니다 / Không tìm thấy file: ' + f);
+        }
+        if (f !== (c.file || '')) { c.file = f || null; delete c.last; delete c.error; }   // 다른 파일 → 첫 반영은 다시 미리보기 + 확인
+      }
+      if (o.on !== undefined) c.on = !!o.on;
+      if (c.on && !c.file) throw fail(400, '먼저 파일을 고르세요 / Hãy chọn file trước');
+      save(c); return W.status();
+    },
+    /** 파일 내용 — 읽는 사이에 바뀌면 (엑셀이 저장 중) 409 */
+    read() {
+      const c = cfg(); if (!c.file) throw fail(400, '작업지시서 파일을 고르지 않았습니다 / Chưa chọn file');
+      const s1 = stat(c.file); if (!s1.exists) throw fail(404, '파일이 없습니다 / Không tìm thấy file: ' + c.file);
+      let buf; try { buf = fs.readFileSync(c.file); } catch (e) { throw fail(409, '파일을 읽을 수 없습니다 (저장 중?) / Không đọc được file: ' + e.message); }
+      const s2 = stat(c.file);
+      if (s1.sig !== s2.sig || buf.length !== s2.size) throw fail(409, '파일을 저장하는 중입니다 / File đang được lưu');
+      return { buf, sig: s2.sig, hash: crypto.createHash('sha256').update(buf).digest('hex'), name: path.basename(c.file) };
+    },
+    /** 반영 시작: 한 번에 하나 (3분) · 지금 수주 표를 백업 */
+    claim(sig) {
+      const now = Date.now(); if (claim && now - claim.at < 180000) return null;
+      let backup = null; const src = path.join(dataDir, 'tables', 'po.json');
+      if (fs.existsSync(src)) {
+        fs.mkdirSync(bdir, { recursive: true }); backup = path.join(bdir, stamp() + '_po.json'); fs.copyFileSync(src, backup);
+        const old = fs.readdirSync(bdir).filter(f => /_po\.json$/.test(f)).sort(); while (old.length > 30) fs.rmSync(path.join(bdir, old.shift()), { force: true });
+      }
+      claim = { sig: String(sig || ''), at: now, backup }; return { ok: true, backup };
+    },
+    /** 반영 끝 (same = 내용이 같아 반영 안 함): 마지막 · 기록 (바뀐 것이 있을 때만) */
+    done(b) {
+      const c = cfg(); const at = new Date().toISOString();
+      if (b.same && c.last) { c.last.sig = String(b.sig || ''); c.last.checked = at; }
+      else {
+        const h = { at, sig: String(b.sig || ''), hash: String(b.hash || ''), name: c.file ? path.basename(c.file) : '', result: b.result || null, backup: (claim && claim.backup) || null };
+        c.last = Object.assign({}, h, { keys: Array.isArray(b.keys) ? b.keys : null });
+        const r = b.result || {}; if (r.added || r.changed) c.history = (c.history || []).concat([Object.assign({}, h, { log: b.log || null })]).slice(-20);
+      }
+      delete c.error; claim = null; save(c); return { ok: true, at };
+    },
+    fail(msg) { const c = cfg(); c.error = { at: new Date().toISOString(), msg: String(msg || '').slice(0, 500) }; claim = null; save(c); return { ok: true }; },
+    entry(at) { return (cfg().history || []).find(x => x.at === at) || null; },
+    undone(at) { const c = cfg(); const x = (c.history || []).find(y => y.at === at); if (!x) return null; x.undone = new Date().toISOString(); save(c); return brief(x); },
+    pick() { return opts.pickFile ? opts.pickFile(cfg().file || '') : null; },
+  };
+  return W;
+}
+
 // ---- AI 중계 (9차): 정해진 필드만 넘기고 모델 · 길이는 서버 설정으로 — 다른 PC 브라우저가 비싼 모델이나 서버 도구(웹 검색 등)를 쓰지 못하게 ----
 const AI_MAX_TOKENS = 16000, AI_DAILY_DEFAULT = 400, AI_MODEL = 'claude-sonnet-5-5';
 // 안전 정책으로 거절되면 Anthropic 이 알맞은 다른 모델로 다시 답하는 fallbacks: "default" (Claude API, 베타 헤더 필요)
@@ -257,11 +329,13 @@ function start(opts) {
   const store = createStore(dataDir);
   const auth = createAuth(dataDir);
   const backup = createBackup(dataDir, store, opts.googleHosts, doFetch);
+  const pcName = opts.pcName || os.hostname();   // 이 PC 이름 (구글 공유 · 작업지시서 자동 반영을 맡은 PC)
+  const wo = createWatch(dataDir, opts);   // 21차: 작업지시서 자동 반영
   const up = opts.update || null;   // 15차: electron/updater.js (설치형에서만)
   // 18차: 여러 PC 자료 공유 (구글 드라이브). 켜져 있으면 30초마다 · 이 PC 에서 저장한 뒤 3초에 구글과 맞춘다
   const layouts = loadLayouts(appDir);   // 구글 시트 탭 이름 · 머리글 (1.13.2)
   const cloud = cloudsync.create({ dataDir, store, fetch: doFetch, urlOk: (u) => googleUrlOk(u, opts.googleHosts), codeFile: path.join(__dirname, 'google', 'Code.gs'),
-    every: opts.cloudEvery, poke: opts.cloudPoke, log: opts.cloudLog, layout: (n) => layouts[n] || null, pc: opts.pcName || os.hostname(),
+    every: opts.cloudEvery, poke: opts.cloudPoke, log: opts.cloudLog, layout: (n) => layouts[n] || null, pc: pcName,
     sheet: opts.cloudSheet, sheetLag: opts.cloudSheetLag, sheetRetry: opts.cloudSheetRetry });
 
   /** 다른 웹사이트(DNS rebinding · 다른 출처의 요청)는 막는다: Host 는 이 PC 이름, Origin 이 있으면 같은 곳, 쓰기 요청은 JSON 만 */
@@ -375,6 +449,26 @@ function start(opts) {
       // 확인은 길어도 몇 초만 기다린다 — 받기(설치 파일)는 뒤에서 이어지고 화면은 상태를 다시 묻는다
       if (p === '/api/update/check' && req.method === 'POST') return out(await Promise.race([up.check(), new Promise(r => setTimeout(() => r(up.status()), opts.updateWait || 8000))]));
       if (p === '/api/update/install' && req.method === 'POST') { try { return send(200, await up.installNow()); } catch (e) { return send(400, { error: e.message }); } }
+      return send(404, { error: 'unknown api' });
+    }
+    // ---- 21차: 작업지시서 자동 반영 — 파일 경로가 이 PC 의 것이라 ERP 가 실행 중인 PC 에서만 ----
+    if (p === '/api/wo' || p.startsWith('/api/wo/')) {
+      if (!loop) return send(403, { error: ONLY_HERE });
+      const body = async (lim) => JSON.parse(await readBody(req, lim) || '{}');
+      try {
+        if (p === '/api/wo' && req.method === 'GET') return send(200, Object.assign(wo.status(), { pc: pcName }, u.searchParams.get('keys') ? { keys: wo.lastKeys() } : {}));
+        if (p === '/api/wo' && req.method === 'PUT') return send(200, Object.assign(wo.set(await body(1e5)), { pc: pcName }));
+        if (p === '/api/wo/pick' && req.method === 'POST') { if (!opts.pickFile) return send(404, { error: 'not desktop' }); return send(200, { file: (await wo.pick()) || null }); }
+        if (p === '/api/wo/file' && req.method === 'GET') {
+          const r = wo.read();
+          res.writeHead(200, { 'Content-Type': MIME['.xlsx'], 'Cache-Control': 'no-store', 'X-Wo-Sig': r.sig, 'X-Wo-Hash': r.hash, 'X-Wo-Name': encodeURIComponent(r.name) }); return res.end(r.buf);
+        }
+        if (p === '/api/wo/claim' && req.method === 'POST') { const r = wo.claim((await body(1e4)).sig); return r ? send(200, r) : send(409, { error: '다른 창이 반영하는 중입니다 / Cửa sổ khác đang áp dụng' }); }
+        if (p === '/api/wo/done' && req.method === 'POST') return send(200, wo.done(await body(50e6)));
+        if (p === '/api/wo/fail' && req.method === 'POST') return send(200, wo.fail((await body(1e5)).error));
+        if (p === '/api/wo/entry' && req.method === 'GET') { const x = wo.entry(String(u.searchParams.get('at') || '')); return x ? send(200, x) : send(404, { error: 'not found' }); }
+        if (p === '/api/wo/undone' && req.method === 'POST') { const x = wo.undone(String((await body(1e4)).at || '')); return x ? send(200, x) : send(404, { error: 'not found' }); }
+      } catch (e) { return send(typeof e.code === 'number' ? e.code : 400, { error: e.message }); }
       return send(404, { error: 'unknown api' });
     }
     // ---- AI assistant: API key is kept in <data>/ai.json and never sent to the browser ----

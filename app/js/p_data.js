@@ -141,6 +141,7 @@
             x[2].locked ? ERP.chip('info', L('ERP 에서 고친 칸 그대로 ' + x[2].locked + '줄', 'Giữ ô đã sửa trong ERP ' + x[2].locked + ' dòng')) : null] }], log)));   // 1.13.20: 수주 줄의 lock 칸
       ERP.toast(L('엑셀 데이터를 반영했습니다', 'Đã áp dụng dữ liệu Excel'), 'ok');
     }
+    if (ERP.wo && ERP.wo.own()) host.append(ERP.wo.card());   // 21차: 작업지시서 자동 반영 (ERP 가 실행 중인 PC 에서만)
     host.append(h('h3', { style: { marginTop: 0 } }, L('자료 올리기 안내', 'Hướng dẫn tải dữ liệu')), guide, drop, out);
     if (st.jobs.length) show();
     host.append(h('div', { class: 'toolbar', style: { marginTop: '16px' } },

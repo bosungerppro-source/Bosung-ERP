@@ -160,6 +160,7 @@
       }).catch(() => { /* 설치형이 아님 */ });
       tick(); const t = setInterval(tick, 10 * 60000); t.unref && t.unref();
       ERP.mobileAuto();   // 휴대폰 보기(구글 웹 앱) 를 켰으면 요약을 15분마다 보낸다
+      ERP.wo && ERP.wo.start();   // 21차: 작업지시서 자동 반영 (켰으면 1분마다 파일이 바뀌었는지 본다)
     }
   }
   ERP.boot = boot;
