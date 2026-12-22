@@ -477,6 +477,6 @@ Dán nguyên prompt dưới đây vào Claude để tạo lại hoặc mở rộ
 - 반장 파일 우선: 반장 일보는 그날 · 공정의 history · daily-report · template 줄을 언제나 바꾸고, 다른 업로드는 `XL.foremanDays()` 의 날을 건너뛴다. 이 규칙을 깨면 불량 · 로스가 지워진다.
 - 포장: 코드 = 수주 품번, `retail_no`, ok_qty = set, ok_ea = set × 자루 수, NG 빈칸은 빈칸 그대로. 리필: 실제 무게 · 수량만, `loss_kg`, 계획 · 주야 무시. 조립: 주간 · 야간 시트를 `XL.joinAsm` 으로 합치고 같은 설비 · 번호 · 코드는 한 줄, 부품 날짜 · Tổng 무시.
 - 권취: WR = 권취 (생산수량에 NG 가 들어 있음 → ok = 생산수량 − NG, plan_qty = 생산수량, 이력과 같음), PK = 박스 포장 (PCK · Glass). 포장 반장이 둘이라 날 · 공정 열쇠는 `XL.dayProc` (PCK 의 Glass 는 따로) — `date|process` 를 직접 만들지 않는다. 품목에 없는 코드는 색 이름 연결 (code_map) 의 품목을 `item` 에.
-- NG 를 안 적은 줄은 적은 줄과 합치지 않는다 (불량률이 낮아짐). 두 파일의 날 · 공정 · 작업장이 같으면 반영하지 않는다 (`XL.foremanClash`).
+- 조립 · 포장의 빈 NG 칸 = 불량 0개 (사용자 확인), 깨진 수식 · 글은 못 읽음으로 알림 (`ngOf`). 권취의 빈 NG 는 기록 없음. 두 파일의 날 · 공정 · 작업장이 같으면 반영하지 않는다 (`XL.foremanClash`).
 - 날짜: 1 ~ 12일은 날짜 칸의 일 · 월이 바뀌어 저장되는 파일이 있다 → `XL.foremanDate` (파일 이름과 맞을 때만 바로잡음).
 - 불량률 관리: `p_defect.js` (`ERP.defect.pick` = 비율에 넣을 줄 고르기, 목표 = 설정 `defectTarget`). 시험: `npm run test:v22`.

@@ -514,15 +514,18 @@
   // 22차 (반장 사출 파일): 색 이름 견주기 — 꼬리말 ([Nose cone] · (BIC)) 을 떼고 LIGHT · L.T = LT. 그래도 없으면 한 글자만 다른 색 하나 (첫 글자가 같을 때만: YELLOW 와 F.YELLOW 를 섞지 않게)
   const colorKey = (s) => normName(String(s || '').replace(/CLASSIC|클래식|NEON|네온|PASTEL|파스텔/gi, ' ').replace(/[\[(（][^\])）]*[\])）]?/g, ' ')).replace(/^LIGHT(?=.)/, 'LT');
   const oneOff = (a, b) => { if (a === b || a[0] !== b[0] || Math.abs(a.length - b.length) > 1 || Math.min(a.length, b.length) < 5) return false; let i = 0; while (i < a.length && a[i] === b[i]) i++; let x = a.length - 1, y = b.length - 1; while (x >= i && y >= i && a[x] === b[y]) { x--; y--; } return x - i <= 0 && y - i <= 0; };
+  const INJ_FIXED = [{ part: 'CASE', div: 'PENCIL25', color: /^(VIOLET|PURPLE)$/, code: '04-1421-0-900' }];   // 사용자 2026-12-22 (25색 가방, PURPLE PLASTIC CASE — 부자재라 일보에 코드만 적고 재고에는 넣지 않음)
   INV.injItem = function (part, div, color) {
+    const fx = INJ_FIXED.find(f => f.part === normName(part) && f.div === normName(div) && f.color.test(normName(color))); const fi = fx && INV.items().get(fx.code); if (fi) return { item: fi };
     const stg = PART_OF_INJ[normName(part)]; if (!stg) return { why: 'part' };
-    const line = INV.lineOfDiv(div); const c = byStageLine().get(stg + '|' + line) || []; const col = normName(color);
+    const line = INV.lineOfDiv(div); let c = byStageLine().get(stg + '|' + line) || []; const col = normName(color);
+    // 클릭펜슬은 같은 색이 클래식 · 네온 · 파스텔에 — 색 칸에 적으면 그 종류에서만 찾는다 (다른 종류로 넣지 않게)
+    if (line === 'CPC' && stg === 'WIP01') { const sr = (String(color + ' ' + div).match(/CLASSIC|클래식|NEON|네온|PASTEL|파스텔/i) || [''])[0].toUpperCase(); const pre = { CLASSIC: 'CPBCL', '클래식': 'CPBCL', NEON: 'CPBNO', '네온': 'CPBNO', PASTEL: 'CPBPS', '파스텔': 'CPBPS' }[sr]; if (pre) c = c.filter(x => String(x.code).toUpperCase().startsWith(pre)); }
     if (col && !RAW_WORD.test(col)) {
       const ck = colorKey(color); let hit = /[\[(（]/.test(String(color)) ? c.filter(x => normName(x.name) === col) : [], typo = false;
       if (!hit.length) hit = c.filter(x => (ck ? colorKey(x.name) === ck : normName(x.name) === col));   // 꼬리말만 다른 같은 색이 둘이면 헷갈리는 것 (many)
       if (!hit.length && ck) { hit = c.filter(x => oneOff(ck, colorKey(x.name))); typo = hit.length > 0; }
       if (hit.length === 1) return typo ? { item: hit[0], typo: true } : { item: hit[0] };
-      if (hit.length > 1 && line === 'CPC') { const sr = (String(color + ' ' + div).match(/CLASSIC|클래식|NEON|네온|PASTEL|파스텔/i) || [''])[0].toUpperCase(); const pre = { CLASSIC: 'CPBCL', '클래식': 'CPBCL', NEON: 'CPBNO', '네온': 'CPBNO', PASTEL: 'CPBPS', '파스텔': 'CPBPS' }[sr]; const s = pre ? hit.filter(x => String(x.code).toUpperCase().startsWith(pre)) : []; if (s.length === 1) return typo ? { item: s[0], typo: true } : { item: s[0] }; }   // 클릭펜슬은 같은 색이 클래식 · 네온 · 파스텔에 — 색 칸에 적으면 구분
       if (hit.length > 1) { const br = line === 'REG' && stg === 'WIP01' ? hit.filter(x => /^BR/i.test(String(x.code))) : []; if (typo && new Set(hit.map(x => colorKey(x.name))).size > 1) return { why: 'many', cands: hit.map(x => x.code) }; return br.length === 1 ? (typo ? { item: br[0], typo: true } : { item: br[0] }) : { why: 'many', cands: hit.map(x => x.code) }; }
       return { why: 'none' };
     }

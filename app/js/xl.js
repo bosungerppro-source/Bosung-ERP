@@ -31,7 +31,7 @@
     const M = [];
     for (let r = 0; r <= rmax; r++) {
       const row = new Array(cmax + 1).fill(null);
-      if (r >= rg.s.r) for (let c = rg.s.c; c <= cmax; c++) { const cell = ws[X.utils.encode_cell({ r, c })]; if (cell) row[c] = cellVal(cell); }
+      if (r >= rg.s.r) for (let c = rg.s.c; c <= cmax; c++) { const cell = ws[X.utils.encode_cell({ r, c })]; if (cell) { row[c] = cellVal(cell); if (row[c] === null && (cell.t === 'e' || /^#/.test(String(cell.v)))) (M.err = M.err || new Set()).add(r + ',' + c); } }
       M.push(row);
     }
     return M;
@@ -444,7 +444,7 @@
     const since = ctx.since || '2026-01-01'; const rows = []; const prev = {}; const hi = hdrIdx(M, hre[0], hre[1], hre[2]);
     // 1.13.20: 머리 이름 → 칸 번호 (없으면 d) — 양식마다 칸이 다를 때 (2026 생산관리 파일의 사출 시트)
     const H = M[hi] || [], C = {}; const col = (re, d) => { const k = String(re); if (!(k in C)) { const i = H.findIndex(x => typeof x === 'string' && re.test(x.trim())); C[k] = i >= 0 ? i : d; } return C[k]; };
-    for (let i = hi + 1; i < M.length; i++) { let r = M[i]; const d = S(r, 0); if (!d || !isoRe.test(String(d)) || d < since) continue; if (proc === 'INJ') { if (d !== prev.d) Object.keys(prev).forEach(k => delete prev[k]); [col(/product classification/i, 3), col(/^Division$/i, 2), col(/^톤수$/, 7)].forEach(k => { const v = S(r, k); if (typeof v === 'string' && DITTO.test(v.trim())) { r = r.slice(); r[k] = prev[k] === undefined ? null : prev[k]; } else prev[k] = v; }); prev.d = d; }
+    for (let i = hi + 1; i < M.length; i++) { let r = M[i]; const d = S(r, 0); if (!d || !isoRe.test(String(d)) || d < since) continue; if (proc === 'INJ') { if (d !== prev.d) Object.keys(prev).forEach(k => delete prev[k]); (col(/^Division$/i, -1) >= 0 && col(/^수량$/, -1) >= 0 ? [col(/product classification/i, -1), col(/^Division$/i, -1), col(/^톤수$/, -1)] : [3, 2, 7]).filter(k => k >= 0).forEach(k => { const v = S(r, k); if (typeof v === 'string' && DITTO.test(v.trim())) { r = r.slice(); r[k] = prev[k] === undefined ? null : prev[k]; } else prev[k] = v; }); prev.d = d; }
       const o = mapRow(r, col); if (o) rows.push(Object.assign({ date: d, process: proc, shift: 'D', source: 'history' }, pick(o))); }
     rows.forEach(o => { if (o.ok_ea === undefined) o.ok_ea = o.ok_qty; if (o.ng_qty === undefined) o.ng_qty = 0; ERP.fillDiv(o); });
     return [{ table: 'prod_log', rows, mode: 'range', proc, label, hasSince: true }];
@@ -610,7 +610,8 @@
   XL.isDaily = (r) => !!r && (r.source === 'daily-report' || r.source === 'template' || r.source === 'foreman');
   // 포장은 반장이 둘이다: 포장 일보 (BÁO CÁO ĐG) 와 종이 권취 일보의 박스 포장 (Glass) — 서로 지우지 않게 나눈다
   const dayProc = XL.dayProc = (r) => r.date + '|' + r.process + (r.process === 'PCK' && /^glass$/i.test(ERP.normDiv(r.division) || '') ? '|Glass' : '');
-  const placeKey = (r) => dayProc(r) + '|' + norm(r.workplace);
+  // 반장 일보끼리: 포장 일보와 권취 파일의 박스 포장 (설비 PK) 은 품목군이 아니라 어느 파일인지로 가른다 (포장 일보에도 Glass 수주가 있을 수 있음)
+  const placeKey = (r) => r.date + '|' + r.process + '|' + (r.process === 'PCK' && r.machine === 'PK' ? 'PK' : '') + '|' + norm(r.workplace);
   /** 같은 날 · 공정 · 작업장에 이미 있는 반장 일보 → { n, qty } (다시 올리면 바뀜 — 날짜를 잘못 적은 다른 날 파일인지 미리보기에서 알림) */
   XL.foremanPrev = (rows) => { const ks = new Set((rows || []).filter(r => r.source === 'foreman').map(placeKey)); const o = { n: 0, qty: 0 }; if (ks.size) ERP.db.rows('prod_log').forEach(r => { if (r.source === 'foreman' && ks.has(placeKey(r))) { o.n++; o.qty += +r.ok_qty || 0; } }); return o; };
   /** 함께 올린 서로 다른 파일이 같은 날 · 공정 · 작업장이면 그 목록 (뒤 파일이 앞 파일을 지우므로 반영하지 않는다) */
@@ -623,17 +624,18 @@
     const sw = swapDM(cell); const F = ERP.fmt;
     if (!cell) return { date: fileDate || '', how: fileDate ? 'file' : 'none' };
     if (sw && fileDate && fileDate !== cell && fileDate === sw) return { date: sw, how: 'swap' };
-    if (sw && !fileDate) { const a = Math.abs(F.diffDays(cell, today)), b = Math.abs(F.diffDays(sw, today)); if (a > 20 && b <= 20) return { date: sw, how: 'swap' }; }
+    if (sw && !fileDate) { const a = Math.abs(F.diffDays(cell, today)), b = Math.abs(F.diffDays(sw, today)); if (a > 20 && b <= 20) return { date: sw, how: 'ask' }; }   // 파일 이름에 날짜가 없으면 짐작일 뿐 — 사람이 확인하고 고른다
     return { date: cell, how: 'cell' };
   };
   const foremanHead = (M, res, from, to) => { for (let i = from || 0; i < Math.min(M.length - 1, to || 12); i++) { const t = (c) => [M[i][c], (M[i + 1] || [])[c]].map(v => (typeof v === 'string' ? v : '')).join(' / ').replace(/\s+/g, ' ').normalize('NFC');
     const at = {}; let all = true; Object.keys(res).forEach(k => { let c = -1; for (let j = 0; j < M[i].length; j++) if (res[k].test(t(j))) { c = j; break; } if (c < 0) all = false; at[k] = c; }); if (all) return { i, at }; } return null; };
+  const askNote = (d) => L('⚠ 날짜 칸의 일 · 월이 바뀐 것 같아 ' + d + ' 로 읽었습니다 — 날짜를 확인하고 체크하세요', '⚠ Ô ngày có thể bị đảo ngày / tháng, đọc là ' + d + ' — hãy kiểm tra ngày rồi đánh dấu chọn');
   const foremanJob = (M, ctx, proc, rows, notes) => {
     const D0 = XL.foremanDate(dailyDate(M), XL.fileDate(ctx.file), ERP.fmt.today()); const date = D0.date; const workplace = dailyPlace(M) || undefined;
     if (D0.how === 'swap') notes.unshift(L('날짜 칸의 일 · 월이 바뀌어 있어 ' + date + ' 로 읽었습니다', 'Ô ngày bị đảo ngày / tháng — đọc là ' + date));
-    if (D0.how === 'file') notes.unshift(fileDateNote(date)); if (!date) notes.unshift(L('생산일자를 읽지 못했습니다 — 날짜를 넣으면 반영할 수 있습니다.', 'Không đọc được ngày sản xuất — hãy nhập ngày để áp dụng.'));
+    if (D0.how === 'ask') notes.unshift(askNote(date)); if (D0.how === 'file') notes.unshift(fileDateNote(date)); if (!date) notes.unshift(L('생산일자를 읽지 못했습니다 — 날짜를 넣으면 반영할 수 있습니다.', 'Không đọc được ngày sản xuất — hãy nhập ngày để áp dụng.'));
     const out = rows.map(o => pick(Object.assign({ date, process: proc, shift: 'D', source: 'foreman', workplace }, o)));
-    return [{ table: 'prod_log', rows: out, mode: 'range', proc, label: L('반장 일보 · ', 'Báo cáo tổ trưởng · ') + ERP.procName(proc) + ' ' + (date || L('(날짜 없음)', '(chưa có ngày)')), hasShift: true, date, needDate: !date, include: out.length > 0 && !!date, overlapMode: 'replace', note: notes.join(' · ') }];
+    return [{ table: 'prod_log', rows: out, mode: 'range', proc, label: L('반장 일보 · ', 'Báo cáo tổ trưởng · ') + ERP.procName(proc) + ' ' + (date || L('(날짜 없음)', '(chưa có ngày)')), hasShift: true, date, needDate: !date, include: out.length > 0 && !!date && D0.how !== 'ask', ask: D0.how === 'ask', overlapMode: 'replace', note: notes.join(' · ') }];
   };
   const itemsNow = () => { const x = ERP.inv && ERP.inv.items(); return { size: x ? x.m.size : 0, get: (c) => (x ? x.get(c) : null) }; };
   const val0 = (v) => (v === null || String(v).trim() === '' || String(v).trim() === '0' ? null : T(v).trim());   // 빈 줄의 찾기 수식은 0
@@ -646,7 +648,7 @@
     const POS = ERP.db ? ERP.db.rows('po') : [], IT = itemsNow(); const rows = [], noCode = [], noPens = []; let noNg = 0;
     const same = (a, b) => norm(a) === norm(b);
     for (let i = H.i + 2; i < M.length; i++) {
-      const r = M[i]; const q = N(S(r, c.set)), ng = N(S(r, c.ng)); const po0 = val0(S(r, c.po)), name = val0(S(r, c.name)); if (!(q > 0) && !(ng > 0)) continue; if (!po0 && !name && !val0(S(r, c.item))) continue;   // 빈 줄 · 합계 줄
+      const r = M[i]; const q = N(S(r, c.set)), ng = ngOf(M, i, c.ng); const po0 = val0(S(r, c.po)), name = val0(S(r, c.name)); if (!(q > 0) && !(ng > 0)) continue; if (!po0 && !name && !val0(S(r, c.item))) continue;   // 빈 줄 · 합계 줄
       let code = val0(S(r, c.item)); const retail = val0(S(r, c.retail));
       // PO 번호 뒤의 -1 · -2 (한 PO 의 품번 순서) 는 ERP 수주에 그 번호가 없고 앞 번호에 그 품번이 있을 때만 뗀다
       let po = po0; if (po0 && !POS.some(p => String(p.po_no) === po0)) { const b = po0.replace(/-\d{1,2}$/, ''); if (b !== po0 && code && POS.some(p => String(p.po_no) === b && same(p.item_no, code))) po = b; }
@@ -660,7 +662,7 @@
       rows.push({ po_no: po, code, item: !itc && itr ? itr.code : null, retail_no: retail, name, division: fixDiv(div), po_qty: poSet >= 0 ? N(S(r, poSet)) || null : null, ok_qty: q || 0, ok_ea: pens ? (q || 0) * pens : 0, unit: 'set', ng_qty: ng, remark: po !== po0 ? 'PO ' + po0 : null });
     }
     return foremanJob(M, ctx, 'PCK', rows, [noCode.length ? L('품번을 못 읽은 줄: ', 'Dòng không đọc được mã hàng: ') + noCode.join(', ') : '', noPens.length ? L('세트 안 자루 수를 몰라 불량률을 못 내는 줄: ', 'Không rõ số cây / bộ nên không tính được tỷ lệ lỗi: ') + noPens.join(', ') : '',
-      noNg ? L('NG 칸이 빈 줄 ' + noNg + '개', noNg + ' dòng chưa ghi NG') : ''].filter(Boolean));
+      noNg ? L('NG 칸을 읽지 못한 줄 ' + noNg + '개', noNg + ' dòng không đọc được NG') : ''].filter(Boolean));
   });
 
   // 리필 성형 (Báo cáo ép lõi): MC · MC No. · Product Code · Description · Kind · Plan … · Real Weight(g) · Real qty(ea) · Loss Weight (g) · DAY NIGHT.
@@ -680,14 +682,16 @@
   // 조립 (BÁO CÁO LẮP RÁP): 시트 두 장 (Ca ngày · Ca đêm), Ass'y Machine · MC No · Code · Description · Kind · Ok Q'ty · NG Q'ty · Refill/Barrel/Spoon/Holder/Nose 날짜 · Tổng.
   //   사용자 "ca ngay/ca dem 으로 시트가 나눠져있는대 erp에는 따로 구분하지않고 전체수량을 넣어야한다 … ok Q'ty 수량을 적용한다 … ng q'ty는 불량수량으로 관리 … 오른쪽 refill barrel spoon holder 는 … 무시한다 … Tong 수량도 무시"
   const FASM = { mc: /Ass'?.?y Machine/i, no: /MC No/i, code: /^Code\b/i, name: /Description/i, kind: /^Kind\b/i, ok: /Ok Q/i, ng: /NG Q/i };   // Kind 칸이 없는 예전 일보 (시작 · 끝 시각이 있는 모양) 는 아래 'daily' 로
+  /** NG 칸: 빈칸 · '-' = 불량 0 (사용자 2026-12-22 조립 · 포장), 깨진 수식 (#REF! …) · 글 = 못 읽음 (null) */
+  const ngOf = (M, i, c) => { const v = S(M[i], c); return v === null ? (M.err && M.err.has(i + ',' + c) ? null : 0) : /^[\s-]*$/.test(String(v)) ? 0 : N(v); };
   const asmDiv = (mc) => (/click|cp tester/i.test(mc) ? 'Click pencil' : /mini/i.test(mc) ? 'Mini' : /regular|dial/i.test(mc) ? 'Dial' : /pencil/i.test(mc) ? 'Pencil' : null);
-  /** 같은 설비 · 번호 · 코드는 한 줄로 (주간 + 야간). NG 를 적은 줄과 안 적은 줄은 섞지 않는다 (섞으면 불량률이 실제보다 낮아진다) */
+  /** 같은 설비 · 번호 · 코드는 한 줄로 (주간 + 야간). 빈 NG 칸 = 불량 0 (사용자 "3번은 불량0개라는 뜻"). NG 칸에 읽지 못할 글이 있는 줄만 섞지 않고 알린다 */
   const sumAsm = (rows) => { const m = new Map(); rows.forEach(r0 => { const r = ERP.prodCode(Object.assign({}, r0)) || r0; const k = [r.machine, r.machine_no, r.code, r.ng_qty === undefined ? 'x' : ''].map(v => String(v === undefined ? '' : v)).join('|'); const o = m.get(k);
     if (!o) { m.set(k, r); return; } o.ok_qty += r.ok_qty; o.ok_ea += r.ok_ea; if (r.ng_qty !== undefined) o.ng_qty = (o.ng_qty || 0) + r.ng_qty; }); return Array.from(m.values()); };
   D('foreman-asm', (n, M) => !!foremanHead(M, FASM), (M, ctx) => {
     const H = foremanHead(M, FASM), c = H.at; const IT = itemsNow(); const rows = [], noItem = new Set(), noCode = []; let noNg = 0;
     for (let i = H.i + 2; i < M.length; i++) {
-      const r = M[i]; const q = N(S(r, c.ok)), ng = N(S(r, c.ng)), code = val0(S(r, c.code)), mc = val0(S(r, c.mc)); if (!(q > 0) && !(ng > 0)) continue; if (!code && !mc) continue;
+      const r = M[i]; const q = N(S(r, c.ok)), ng = ngOf(M, i, c.ng), code = val0(S(r, c.code)), mc = val0(S(r, c.mc)); if (!(q > 0) && !(ng > 0)) continue; if (!code && !mc) continue;
       const o = { machine: mc, machine_no: val0(S(r, c.no)), code, name: val0(S(r, c.name)), division: fixDiv(asmDiv(String(mc || ''))), ok_qty: q || 0, ok_ea: q || 0, ng_qty: ng };
       if (!code) noCode.push(i + 1); else if (IT.size && !IT.get(ERP.cpCode(code))) noItem.add(code); if (ng === null) noNg++; rows.push(o);
     }
@@ -699,10 +703,10 @@
   const joinAsm = XL.joinAsm = (jobs) => { if (jobs.filter(j => j.id === 'foreman-asm').length < 2) return jobs;
     jobs = jobs.map(j => (j.id === 'foreman-asm' ? Object.assign({}, j) : j)); const a = jobs.filter(j => j.id === 'foreman-asm'); const gone = new Set();   // 사본에서 합친다 (반영이 중간에 멈춰도 화면의 작업은 그대로)
     a.forEach((j, i) => { if (gone.has(j)) return; a.slice(i + 1).forEach(k => { if (gone.has(k) || k.book !== j.book || (k.rows.length && j.rows.length && asmDate(k) !== asmDate(j))) return; if (!j.rows.length) { j.date = k.date; j.needDate = k.needDate; j.label = k.label; }
-      j.rows = sumAsm(j.rows.concat(k.rows)); j.sheet += ' + ' + k.sheet; j.note = Array.from(new Set([j.note, k.note].filter(Boolean))).join(' · '); j.noNg = (j.noNg || 0) + (k.noNg || 0); j.include = j.rows.length > 0 && !j.needDate; gone.add(k); }); });
+      j.rows = sumAsm(j.rows.concat(k.rows)); j.sheet += ' + ' + k.sheet; j.note = Array.from(new Set([j.note, k.note].filter(Boolean))).join(' · '); j.noNg = (j.noNg || 0) + (k.noNg || 0); j.ask = !!(j.ask || k.ask); j.include = j.rows.length > 0 && !j.needDate && !j.ask; gone.add(k); }); });
     return jobs.filter(j => !gone.has(j)); };
-  /** 읽은 뒤: 합치고, 빈 NG 줄 수와 날짜가 다른 시트를 알린다 */
-  const finishAsm = (jobs) => { const out = joinAsm(jobs), a = out.filter(j => j.id === 'foreman-asm'); a.forEach(j => { if (j.noNg) j.note = [j.note, L('NG 칸이 빈 줄 ' + j.noNg + '개', j.noNg + ' dòng chưa ghi NG')].filter(Boolean).join(' · '); });
+  /** 읽은 뒤: 합치고, 못 읽은 NG 줄 수와 날짜가 다른 시트를 알린다 */
+  const finishAsm = (jobs) => { const out = joinAsm(jobs), a = out.filter(j => j.id === 'foreman-asm'); a.forEach(j => { if (j.noNg) j.note = [j.note, L('NG 칸을 읽지 못한 줄 ' + j.noNg + '개', j.noNg + ' dòng không đọc được NG')].filter(Boolean).join(' · '); });
     if (a.length > 1) a.forEach(j => { j.note = [L('⚠ 주간 · 야간 시트의 날짜가 서로 다릅니다 — 날짜를 확인하세요', '⚠ Ngày của ca ngày và ca đêm khác nhau — hãy kiểm tra ngày'), j.note].filter(Boolean).join(' · '); j.include = false; });
     return out; };
 
@@ -776,12 +780,12 @@
     const hi = findRow(M, injHead, 0, 12); const hd = M[hi]; const at = (re) => hd.findIndex(x => typeof x === 'string' && re.test(x.trim())); const V = (r, i) => (i >= 0 ? S(r, i) : null);
     const c = { no: at(/^호기$/), div: at(/^종류품명$/), part: at(/^품명$/), color: at(/^색상명$/), run: at(/^가동시간$/), cav: at(/^캐비티$/), cav2: at(/^캐비티\s*2$/), ton: at(/^톤수$/), ct: at(/^CT$/i), kg: at(/^중량\s*\(kg\)$/i),
       inj: at(/^사출시간$/), shots: at(/^Shot\s*수$/i), qty: at(/^수량$/), fix: at(/^수리현황$/), wq: at(/^중량수량$/) };
-    const D0 = XL.foremanDate(ERP.fmt.parseDate(S(M[0], 0)) || dailyDate(M), XL.fileDate(ctx.file), ERP.fmt.today()); const date = D0.date, date0 = D0.how !== 'file' && date; const rows = [], miss = [], typos = [], noRaw = new Set(); const last = {};   // 1.13.20: 못 읽으면 파일 이름의 날짜
+    const D0 = XL.foremanDate(ERP.fmt.parseDate(S(M[0], 0)) || dailyDate(M), XL.fileDate(ctx.file), ERP.fmt.today()); const date = D0.date, date0 = D0.how !== 'file' && date; const rows = [], miss = [], typos = [], noQty = [], noRaw = new Set(); const last = {};   // 1.13.20: 못 읽으면 파일 이름의 날짜
     const cap = (s) => { const t = String(s === null || s === undefined ? '' : s).trim(); return t ? t.charAt(0).toUpperCase() + t.slice(1) : null; };
     for (let i = hi + 1; i < M.length; i++) { const r = M[i].slice(); if (S(r, c.part) === null && S(r, c.no) === null) continue;
       ['div', 'part', 'color', 'ton', 'ct', 'inj'].forEach(k => { if (c[k] < 0) return; const v = V(r, c[k]); if (typeof v === 'string' && DITTO.test(v.trim())) r[c[k]] = last[k] === undefined ? null : last[k]; else last[k] = v; });
       const no = N(V(r, c.no)); if (no === null) continue;   // 합계 · 주간 · 야간 줄은 호기가 없다
-      const q0 = N(V(r, c.qty)), wq = Math.round((q0 === null ? N(V(r, c.wq)) : q0) || 0), kg = N(V(r, c.kg)) || 0; if (!wq && !kg) continue;   // 생산이 없는 줄. 수량 칸이 없으면 중량수량
+      const q0 = N(V(r, c.qty)), est = Math.round(N(V(r, c.wq)) || 0), wq = Math.round((q0 === null && c.qty < 0 ? est : q0) || 0), kg = N(V(r, c.kg)) || 0; if (q0 === null && c.qty >= 0 && est > 0) noQty.push(no); if (!wq && !kg) continue;   // 생산이 없는 줄. 수량 칸이 없으면 중량수량
       const part = cap(V(r, c.part)), div = ERP.normDiv(cap(V(r, c.div))), color = T(V(r, c.color)); const raw = rawOfPart(part);
       const m = ERP.inv && ERP.inv.injItem ? ERP.inv.injItem(part, div, color) : {};
       if (!m.item && INJ_WHY[m.why]) miss.push(no + L('호기 ', ' máy ') + [part, div, color].filter(Boolean).join(' · ') + ' (' + L(INJ_WHY[m.why][0], INJ_WHY[m.why][1]) + (m.cands ? ': ' + m.cands.join(' · ') : '') + ')');
@@ -793,10 +797,10 @@
         weight_kg: kg || null, ok_qty: wq, ok_ea: wq, raw_material: kg ? raw : null, raw_kg: raw && kg ? kg : null, remark: T(V(r, c.fix)) }));
     }
     rows.forEach(o => ERP.fillDiv(o));
-    const note = [D0.how === 'swap' ? L('날짜 칸의 일 · 월이 바뀌어 있어 ' + date + ' 로 읽었습니다', 'Ô ngày bị đảo ngày / tháng — đọc là ' + date) : '', miss.length ? L('품목을 못 맞춘 줄 ' + miss.length + '개 (생산 일보에는 들어가고 재고에는 안 들어감): ', miss.length + ' dòng chưa khớp mã (vào báo cáo, không vào tồn): ') + miss.join(' / ') : '',
+    const note = [noQty.length ? L('⚠ 수량 칸을 읽지 못한 호기 (엑셀에서 고쳐 다시 올리세요): ', '⚠ Máy không đọc được số lượng (sửa Excel rồi tải lại): ') + noQty.join(', ') : '', D0.how === 'ask' ? askNote(date) : '', D0.how === 'swap' ? L('날짜 칸의 일 · 월이 바뀌어 있어 ' + date + ' 로 읽었습니다', 'Ô ngày bị đảo ngày / tháng — đọc là ' + date) : '', miss.length ? L('품목을 못 맞춘 줄 ' + miss.length + '개 (생산 일보에는 들어가고 재고에는 안 들어감): ', miss.length + ' dòng chưa khớp mã (vào báo cáo, không vào tồn): ') + miss.join(' / ') : '',
       typos.length ? L('색 이름 오타로 보고 맞춘 줄 (확인): ', 'Tên màu sai chính tả, đã khớp (kiểm tra): ') + Array.from(new Set(typos)).join(' / ') : '',
       noRaw.size ? L('원료를 모르는 부품: ', 'Chi tiết chưa rõ NL: ') + Array.from(noRaw).join(' · ') : '', date0 ? '' : date ? fileDateNote(date) : L('날짜 (A1) 를 읽지 못했습니다 — 날짜를 넣으면 반영할 수 있습니다.', 'Không đọc được ngày (A1) — hãy nhập ngày.')].filter(Boolean).join(' · ');
-    return [{ table: 'prod_log', rows, mode: 'range', proc: 'INJ', label: L('반장 일보 · 사출 ', 'Báo cáo tổ trưởng · Ép nhựa ') + (date || L('(날짜 없음)', '(chưa có ngày)')), hasShift: true, date, needDate: !date, include: rows.length > 0 && !!date, overlap: XL.overlapOf(rows), note }];
+    return [{ table: 'prod_log', rows, mode: 'range', proc: 'INJ', label: L('반장 일보 · 사출 ', 'Báo cáo tổ trưởng · Ép nhựa ') + (date || L('(날짜 없음)', '(chưa có ngày)')), hasShift: true, date, needDate: !date, include: rows.length > 0 && !!date && D0.how !== 'ask' && !noQty.length, overlap: XL.overlapOf(rows), note }];
   });
 
   // ERP 일보 양식 ("일보 양식 받기"): 시트 이름 prod_<공정>, 머리글 = 생산일 · 주/야 · 그 공정의 입력 칸 (한국어/베트남어)
