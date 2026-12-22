@@ -10,6 +10,7 @@
    5 서버: 이 PC 에서만 (사내망 403) · 경로 확인 · 파일 읽기 (지문) · 반영 전 수주 백업 · 한 번에 하나 (claim) · 기록 20개
    6 끝에서 끝: 켜기 → 첫 반영은 미리보기 + 확인 → 파일이 바뀌면 저장이 끝난 뒤 자동 반영 (알림 · 업로드 이력) · 내용이 같으면 안 함 · 되돌리기 · 다른 PC 가 맡으면 안 함 · 파일이 없으면 알림
    7 화면 (카드 · 베트남어 · 오류 없음)
+   8 생산 일보의 클릭 펜슬 코드 끝 A 를 뺌 (1.16.1) — 고치기 전 실패: 다시 올리면 CPCL001A 가 되살아남
    사용:  npm run test:v21   (Playwright 필요: npm i -D playwright 또는 playwright-core + 설치된 Chrome/Edge) */
 const path = require('path'), fs = require('fs'), os = require('os'), http = require('http');
 const ROOT = path.join(__dirname, '..');
@@ -322,6 +323,45 @@ const SHEET = [S1, S2, S3, S4, S5, S6, S7, S7b, S8, S9];
     // 끄기 → 맡은 PC 지움
     await ev(() => ERP.render()); await A.waitForSelector('#woCard input[type=checkbox]', { timeout: 10000 }); await A.uncheck('#woCard input[type=checkbox]'); await A.waitForTimeout(500);
     eq('끄기: 꺼짐 · 맡은 PC 지움', [(await req(S.port, 'GET', '/api/wo')).json.on, await ev(() => ERP.db.setting('woPc'))], [false, '']);
+  });
+
+  await sec('8. 생산 일보의 클릭 펜슬 코드 끝 A 를 뺌 (1.16.1, 사용자 2026-12-09 "A 없는 코드로 합쳐" · 2026-12-22 "응, 고쳐줘")', async () => {
+    // 재현: 합친 뒤 생산관리 파일을 다시 올리니 조립 이력에 CPCL001A 가 되살아나 CPCL001 과 따로 셈
+    await ev(async () => { const DB = ERP.db; ERP.setLang('ko'); DB.replace('prod_log', []); DB.replace('items', [{ code: 'CPCL001', name: 'CLICK RED', stage: 'WIP55', unit: 'PCS' }, { code: 'CPCL002', name: 'CLICK BLUE', stage: 'WIP55', unit: 'PCS' }]); await DB.flush(); });
+    const load = async (sheets, apply) => { const wb = XLSX.utils.book_new(); sheets.forEach(x => XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(x[1]), x[0]));
+      return ev(async (o) => { const XL = ERP.xl, DB = ERP.db; const jobs = XL.analyze(XLSX.read(o.b, { type: 'base64' }), { file: 'x.xlsx' }).filter(j => j.table === 'prod_log'); const pre = jobs.map(j => j.rows.map(r => r.code));
+        if (o.apply) { jobs.forEach(j => XL.apply(j)); await DB.flush(); } return { pre, rows: jobs.map(j => j.rows.map(r => [r.code, r.ok_qty, r.division === undefined ? null : r.division])), ids: jobs.map(j => j.id) }; }, { b: b64(wb), apply }); };
+    const HA = ['Date', 'Dep', 'Machine No', 'Machine', 'Code', 'Name', 'Division', 'Qty', null, null];
+    const asm = [HA].concat([['CPCL001A', 'Click pencil', 100], ['CPCL001', 'Click pencil', 50], ['CPNO012A', 'Click pencil', 7], ['cpps003a', 'Click pencil', 8], [' CPCL002A ', 'Click pencil', 9],
+      ['04-5225-0-005A', 'Dial', 1], ['R-031A', 'Dial', 2], ['CPRF01A', 'Dial', 3], ['CPCL0012A', 'Dial', 4], ['CPCL001AB', 'Dial', 5]].map(x => ['2026-12-01', 'ASM', '2', 'M', x[0], null, x[1], x[2], null, null]));
+    const r1 = await load([['Assembly', asm]], true);
+    eq('누적 이력 (조립): 클릭 펜슬 (CPCL · CPNO · CPPS + 숫자 3자리) 만 A 를 뺌 · 다른 코드의 A 는 그대로 · 수량 그대로', r1.rows[0].map(x => x.slice(0, 2)),
+      [['CPCL001', 100], ['CPCL001', 50], ['CPNO012', 7], ['cpps003', 8], ['CPCL002', 9], ['04-5225-0-005A', 1], ['R-031A', 2], ['CPRF01A', 3], ['CPCL0012A', 4], ['CPCL001AB', 5]]);
+    eq('반영한 생산 일보에 CPCL001 하나로 (100 + 50)', await ev(() => ['CPCL001', 'CPCL001A'].map(c => ERP.db.rows('prod_log').filter(r => r.code === c).reduce((a, r) => a + r.ok_qty, 0))), [150, 0]);
+    // 현장 일일 일보: 품목군도 A 없는 코드의 이력에서 찾음 (설비 이름에 품목군이 없을 때)
+    const D = [[null, 'BÁO CÁO SẢN XUẤT HÀNG NGÀY'], ['1. 작업장명 Tên công đoạn', null, 'Ass ( floor 1 ) / Lắp ráp', null, '2. 생산일자 Ngày sản xuất', '2026-12-02'], ['MC', 'No', 'Code', 'Name', 'OK'], [null], ['AS', 3, 'CPCL001A', 'RED', 40, null, null, null, null, null, null, 0]];
+    eq('현장 일일 일보: A 를 빼고 품목군은 CPCL001 이력에서', (await load([['Sheet1', D]])).rows, [[['CPCL001', 40, 'Click pencil']]]);
+    const T = await ev(() => { const X = ERP.xl.dailyTemplateBook().Sheets.prod_ASM; return XLSX.utils.sheet_to_json(X, { header: 1 })[0]; });
+    const line = T.map(() => null); line[0] = '2026-12-03'; line[1] = 'D'; line[T.indexOf(await ev(() => ERP.colLabel(ERP.TABLES.prod_log.cols.find(c => c.k === 'code'))))] = 'CPNO001A'; line[T.indexOf(await ev(() => ERP.colLabel(ERP.TABLES.prod_log.cols.find(c => c.k === 'ok_qty'))))] = 60;
+    eq('ERP 일보 양식', (await load([['prod_ASM', [T, line]]])).rows.map(j => j.map(x => x.slice(0, 2))), [[['CPNO001', 60]]]);
+    // 업로드 양식 (시트 이름 = 테이블) 의 prod_log
+    const G = await ev(() => ERP.TABLES.prod_log.cols.map(c => ERP.colLabel(c))); const K = await ev(() => ERP.TABLES.prod_log.cols.map(c => c.k)); const gl = K.map(k => ({ date: '2026-12-04', process: 'ASM', shift: 'D', code: 'CPPS001A', ok_qty: 70 })[k]); 
+    const g = await load([['prod_log', [G, gl.map(x => (x === undefined ? null : x))]]]);
+    eq('업로드 양식 prod_log 시트', [g.ids, g.rows.map(j => j.map(x => x.slice(0, 2)))], [['generic'], [[['CPPS001', 70]]]]);
+    // 포장: 코드는 수주 품번 (고객 번호) 이라 건드리지 않음
+    const HP = ['Date', 'Machine', 'PO#', 'x', 'Div', 'Color', 'PO qty', 'Qty Packing Set', 'a', 'Item', 'b', 'c', 'ea'];
+    eq('포장: 수주 품번은 그대로', (await load([['Packing', [HP, ['2026-12-05', '1', 'PO-1', null, 'Click pencil', 12, 100, 10, null, 'CPCL001A', null, null, 120]]]])).pre, [['CPCL001A']]);
+    // 일보 입력 (직접 · 엑셀 붙여넣기)
+    eq('직접 입력 저장도 같음', await ev(async () => { const o = { process: 'ASM', code: 'CPCL002A', item: 'CPCL002A' }; ERP.prodCode(o); const p = { process: 'PCK', code: 'CPCL002A' }; ERP.prodCode(p); return [o.code, o.item, p.code]; }), ['CPCL002', 'CPCL002', 'CPCL002A']);
+    // 일보 조회 목록의 [+ 추가] 창 (Codex 검토에서 찾음)
+    await ev(() => { ERP.state.params = {}; ERP.goto('production'); ERP.render(); }); await settle();
+    await ev(() => { const t = Array.from(document.querySelectorAll('main .tabs button, main .tab')).find(x => /일보 조회|조회/.test(x.innerText)); if (t) t.click(); }); await settle();
+    await ev(() => Array.from(document.querySelectorAll('main button.primary')).find(b => /추가/.test(b.innerText)).click()); await A.waitForSelector('.modal .form-grid');
+    const setF = (lab, v) => ev((o) => { const L0 = ERP.colLabel(ERP.TABLES.prod_log.cols.find(c => c.k === o.lab)); const w = Array.from(document.querySelectorAll('.modal .form-grid > *')).find(x => x.innerText.replace(/[*\s]/g, '').startsWith(L0.replace(/[*\s]/g, ''))); const i = w.querySelector('input,select'); i.value = o.v; i.dispatchEvent(new Event('input', { bubbles: true })); i.dispatchEvent(new Event('change', { bubbles: true })); }, { lab, v });
+    await setF('date', '2026-12-08'); await setF('process', 'ASM'); await setF('code', 'CPNO003A'); await setF('ok_qty', '33');
+    await A.click('.modal .modal-foot button.primary'); await settle();
+    eq('일보 조회의 추가 창도 A 를 뺌', await ev(() => ERP.db.rows('prod_log').filter(r => r.ok_qty === 33).map(r => r.code)), ['CPNO003']);
+    ok('일보 입력 화면이 저장할 때 씀', /ERP\.prodCode\(o\)/.test(fs.readFileSync(path.join(ROOT, 'app', 'js', 'p_production.js'), 'utf8')));
   });
 
   await sec('7. 화면: 베트남어 · 휴대폰 폭 · 오류 없음', async () => {

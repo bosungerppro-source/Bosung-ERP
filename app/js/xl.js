@@ -589,7 +589,7 @@
     return { code: (c) => { const o = byCode.get(String(c || '').toUpperCase()); return o ? top(o) : null; }, line: (l) => { const o = byLine.get(l); return o ? top(o) : null; } };
   });
   const dailyDiv = (code, machine) => {
-    const X = divIndex(); const d1 = X.code(code); if (d1) return d1;
+    code = ERP.cpCode(code); const X = divIndex(); const d1 = X.code(code); if (d1) return d1;
     const INV = ERP.inv; const it = INV && INV.items().get(code); const d2 = it ? X.line(INV.info(it).line) : null; if (d2) return d2;
     const m = String(machine || ''); return /mini/i.test(m) ? 'Mini' : /click/i.test(m) ? 'Click pencil' : /pencil/i.test(m) ? 'Pencil' : /regular|dial/i.test(m) ? 'Dial' : null;
   };
@@ -807,6 +807,7 @@
           if (f.id === 'generic') outs = [{ table: f.generic.table, rows: genericParse(M, f.generic), mode: 'upsert', label: ERP.tableLabel(f.generic.table) }];
           else outs = f.parse(M, ctx);
           outs = outs.filter(o => o.table !== 'movements');
+          outs.forEach(o => { if (o.table === 'prod_log') o.rows.forEach(ERP.prodCode); });   // 1.16.1: 클릭 펜슬 코드 끝 A (미리보기 · 반영이 같게 여기서)
           // 6차: 예전 원부자재 마스터(materials)는 예시 자료 — 기본으로 반영하지 않는다
           outs.forEach(o => { if (o.table === 'materials' && o.include === undefined) { o.include = false; o.label = (o.label || '') + L(' · 예시 원부자재 마스터', ' · danh mục NVL mẫu'); } });
           if (!outs.length) jobs.push({ sheet: name, id: 'unknown', table: null, rows: [], label: name, unknown: true, include: false });

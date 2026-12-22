@@ -21,6 +21,10 @@
     if (/^(dial mini|mini dial)$/.test(k)) return 'Mini'; if (/^(dial|dail|regular|regullar)$/.test(k)) return 'Dial'; return s; };
   // 1.13.13 (사용자 2026-10-28 "생산 관리에 종이 권취 공정의 품목군은 Glass 이다"): 공정마다 정해진 품목군 — 일보 줄의 품목군이 비었을 때만 채운다
   // (현장 일일 생산일보 · 사출 생산일보 · 누적 이력 · ERP 일보 양식 · 일보 입력 모두 여기로). 1.13.15: 품목군 이름도 여기서 정리 (normDiv)
+  // 1.16.1 (사용자 2026-12-09 "A 붙은 코드 (CPCL001A 등) 에서 A전부 지우워줘 CPCL001 이 맞다" · 12-22 "응, 고쳐줘"): 현장 일보의 클릭 펜슬 조립품 코드 (CPCL · CPNO · CPPS + 숫자 3자리) 끝의 A 를 뺀다
+  // — 품목을 합친 뒤에도 생산관리 파일을 올릴 때마다 A 코드가 되살아나 따로 셈. 엑셀로 가져오는 일보 (XL.analyze) 와 일보 입력에서만. 포장 줄의 코드는 수주 품번이라 그대로
+  ERP.cpCode = (c) => (typeof c === 'string' && /^CP(CL|NO|PS)\d{3}A$/i.test(c.trim()) ? c.trim().slice(0, -1) : c);
+  ERP.prodCode = (r) => { if (r && r.process !== 'PCK') ['code', 'item'].forEach(k => { if (r[k]) r[k] = ERP.cpCode(r[k]); }); return r; };
   const PROC_DIV = { WRP: 'Glass' };
   ERP.fillDiv = (r) => { if (!r) return r; const d = ERP.normDiv(r.division); if (d) r.division = d; else if (PROC_DIV[r.process]) r.division = PROC_DIV[r.process]; return r; };
 

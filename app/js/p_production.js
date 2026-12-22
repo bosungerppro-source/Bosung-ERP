@@ -20,7 +20,7 @@
   function logTab(host) {
     const ref = C.latestProdDate();
     const st = ERP.state.plog = ERP.state.plog || { from: F.addDays(ref, -13), to: ref };
-    const grid = ERP.grid({ table: 'prod_log', pageSize: 50, sortKey: 'date', sortDir: -1, maxH: '66vh',
+    const grid = ERP.grid({ table: 'prod_log', pageSize: 50, sortKey: 'date', sortDir: -1, maxH: '66vh', beforeSave: ERP.prodCode,   // 1.16.1: 추가 · 수정 창도 클릭 펜슬 코드 끝 A 를 뺀다
       rows: () => DB.rows('prod_log').filter(r => r.date >= st.from && r.date <= st.to),
       defaults: () => ({ date: st.to, shift: 'D' }),
       filters: [
@@ -105,7 +105,7 @@
         o.ok_qty = o.ok_qty || 0; o.ng_qty = o.ng_qty || 0; if (o.ok_ea === undefined) o.ok_ea = o.ok_qty;
         calcMin(o); if (es.proc === 'PCK') o.unit = 'set';
         const m = DB.rows('machines').find(x => x.process === es.proc && String(x.machine_no) === String(o.machine_no)); if (m && !o.division && m.division) o.division = m.division;
-        ERP.fillDiv(o);   // 1.13.13: 설비 마스터에도 없으면 공정의 품목군 (종이 권취 = Glass)
+        ERP.prodCode(o); ERP.fillDiv(o);   // 1.13.13: 설비 마스터에도 없으면 공정의 품목군 (종이 권취 = Glass)
         Object.keys(o).forEach(k => { if (o[k] === undefined || o[k] === '') delete o[k]; });
         out.push(o);
       });
