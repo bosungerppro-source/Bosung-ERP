@@ -317,11 +317,38 @@ const tmp = (p) => fs.mkdtempSync(path.join(os.tmpdir(), p));
       const i = M.findIndex(r => r && r[2] === 'RES-1'); const tot = ws['J' + (i + 1)];
       const re = ERP.xl.analyze(b.wb, { file: b.name }); const j = re.find(q => q.kind === 'buy_items'), o = re.find(q => q.kind === 'buy_orders');
       return { head: M[3], res: M[i], tot: tot && tot.f, orders: ERP.db.rows('buy_orders').map(x => [x.code, x.qty]).sort(), re: j ? [j.rows.length, o ? o.rows.length : null] : null }; });
-    eq('주문 파일 머리: Safety stock · kg/month ~ Average 없음 (B ~ H · 주문일 · Total)', f && f.head.map(x => (typeof x === 'number' ? 'date' : x)), [null, 'Category', 'Item Code', 'Item Name', 'Item Name Kr', 'Unit', 'Inventory', '입고예정', 'date', 'Total']);
+    eq('주문 파일 머리: Safety stock · kg/month ~ Average 없음 (B ~ H · 주문일 · Total)', f && f.head.map(x => (typeof x === 'number' ? 'date' : x)), [null, 'Category', 'Item Code', 'Item Name', 'Item Name Kr', 'Unit', 'Inventory', '입고예정', 'date', 'Total', '오더에 필요한 양', '안전재고', '부족량', '계산 기준']);
+    eq('RES-1 이유 칸: 필요 180.48 + 안전 50 − 재고 5 = 부족 225.48 (이번 주문 230 은 빼고 셈)', f && f.res.slice(10, 14), [180.48, 50, 225.48, '오더']);
     eq('RES-1 줄 (7행): 단위 · 재고 5 · 오늘 칸 230 · Total 235 (수식 = 재고 G 부터 주문일 I 까지)', f && [f.res.slice(1, 10), f.tot], [['Resin', 'RES-1', 'RESIN', null, 'kg', 5, null, 230, 235], 'SUM(G7:I7)']);
     eq('부족한 것 전부 주문 (수주 3품목 + 안전재고 1품목)', f && f.orders, [['CASE-M', 2960], ['CTN-M', 450], ['RES-1', 230], ['WAX-9', 100]]);
     eq('만든 파일을 다시 올려도 자재구매 파일로 인식 (품목 4 · 주문 4)', f && f.re, [4, 4]);
     await ev(async () => { const DB = ERP.db; DB.replace('buy_orders', []); DB.replace('items', DB.rows('items').filter(i => i.code !== 'WAX-9').map(i => (i.buy ? Object.assign({}, i, { buy: undefined, buy_cat: undefined, buy_unit: undefined, safety: undefined, buy_step: undefined }) : i))); DB.setSetting('buyMrpScope', 'all'); await DB.flush(); });
+  });
+
+  await sec('11-3. BIC 품번 연결 · 핫포일 = 조립수량 (1.17.2)', async () => {
+    // 사용자 2026-12-22 "연결해줘 같은거다" · "조립수량으로 계산한다. mini - hotfoil / dial - hotfoil" · 미니 1자루 1개 · MARLIN · 클릭 펜슬은 안 씀
+    const r = await ev(async () => { const DB = ERP.db; const keep = {}; ['items', 'bom_lines', 'po', 'buy_orders', 'prod_log', 'stock_open', 'plan_proc', 'semi_stock'].forEach(t => { keep[t] = DB.rows(t).slice(); });
+      const it = (code, stage, unit, line, sub, x) => Object.assign({ code, name: code, stage, unit, line, sub, src: 'test' }, x || {}); const foil = (c) => it(c, 'CM', 'PCS', undefined, undefined, { buy: true, buy_cat: 'Hot Foil', buy_unit: 'ea', safety: 100 });
+      const items = ['R-200', 'R-201', 'R-203', 'R-204', 'R-205', 'R-206', 'R-209'].map(foil), bom = []; const L1 = (parent, child, qty, note) => bom.push({ parent, child, qty, note });
+      const prod = (fg, pens) => { items.push(it(fg, 'FG', 'CT', pens[0][1])); L1(fg, fg + '-SG', 10, '포장'); items.push(it(fg + '-SG', 'SG', 'SET', pens[0][1])); pens.forEach(([c, line, sub]) => { L1(fg + '-SG', c, 1, '조립'); items.push(it(c, 'WIP', 'PCS', line, sub)); }); };
+      prod('BIC', [['BIC2301', 'REG', 'BIC'], ['BIC2302', 'REG', 'BIC']]); prod('T-MINI', [['BM1', 'MINI', 'CRA'], ['BM2', 'MINI', 'SIL'], ['BM3', 'MINI', 'SUP']]);
+      items.push(it('68-0000-0-003', 'FG', 'CT', 'PEN', 'NEON'));
+      prod('T-PEN', [['BP1', 'PEN', 'CRA'], ['BP2', 'PEN', 'SIL'], ['BP3', 'PEN', 'NEON']]); prod('T-DIAL', [['BR1', 'REG', 'CRA'], ['ML1', 'REG', 'MARLIN'], ['CP1', 'CPC', 'CRA']]);
+      const po = (po_no, item_no, sets, pcs, kind, x) => Object.assign({ date: '2026-01-05', po_no, item_no, sets, pcs, kind, customer: 'T', due: '2099-12-31' }, x || {});
+      DB.replace('items', items); DB.replace('bom_lines', bom); ['buy_orders', 'prod_log', 'plan_proc', 'semi_stock'].forEach(t => DB.replace(t, []));
+      DB.replace('stock_open', [{ date: '2026-01-01', scope: 'FAC', code: 'BIC2301', qty: 30, grp: 'floor' }]);
+      DB.replace('po', [po('A1', '8805085', 100, 200, 'Dial'), po('A2', 'T-MINI', 50, 150, 'Mini'), po('A3', 'T-PEN', 40, 120, 'Pencil'), po('A4', 'T-DIAL', 20, 60, 'Dial'),
+        po('N1', '52-0000-0-001', 5, 60, 'Dial'), po('N2', 'ML-X', 5, 70, 'Dial'), po('N3', '52-0000-0-002', 5, 11, 'Mini', { mark: '미니향기' }), po('N4', '68-0000-0-001', 5, 13, 'Pencil', { mark: '일반 펜슬 (향기 아님)' }), po('N5', '68-0000-0-002', 5, 17, 'Click Pencil'), po('N6', '68-0000-0-003', 5, 19, 'Pencil')]);
+      await DB.flush(); const R = ERP.plan.run('all'); const need = Object.fromEntries(R.mats.filter(m => /^R-20/.test(m.code)).map(m => [m.code, Math.round(m.need)]).sort());
+      const bic = R.orders.find(o => o.item === '8805085'); const units = ERP.mrpUnits('8805085'); const rows = Object.fromEntries(ERP.buy.rows().map(x => [x.code, [x.byMrp, x.mrpNeed === null ? null : Math.round(x.mrpNeed), x.sug]]));
+      DB.add('bom_lines', { parent: 'BM1', child: 'R-201', qty: 2 }); await DB.flush(); const own = Math.round(ERP.plan.run('all').mats.find(m => m.code === 'R-201').need);
+      DB.replace('po', DB.rows('po').filter(o => o.po_no !== 'A3' && o.po_no !== 'N6')); await DB.flush(); const none = ERP.buy.rows().find(x => x.code === 'R-206');
+      const out = { need, bic: [bic.acc.bom, Math.round(bic.acc.asm.Dial)], units, rows, own, none: [none.byMrp, none.mrpNeed, none.sug] };
+      for (const t of Object.keys(keep)) DB.replace(t, keep[t]); await DB.flush(); return out; });
+    eq('8805085 = BOM "BIC": 1 카톤 10 set · 조립 200 − 이미 조립한 30 = 170', [r.bic, r.units], [[true, 170], { sets: 10, pens: 20 }]);
+    eq('핫포일 필요: BIC 170 · 미니 50 · 미니 향기 (SIL · SUP) 100 + 11 · 펜슬 40 + 13 · 펜슬 향기 40 · 볼드 40 + 19 (BOM 없는 품목의 세부 NEON) · 다이알 크레욜라 20 + 60 (MARLIN · 클릭 없음)', r.need, { 'R-200': 80, 'R-201': 50, 'R-203': 111, 'R-204': 53, 'R-205': 40, 'R-206': 59, 'R-209': 170 });
+    eq('권장 주문량: 필요 + 안전재고 100 → 100 단위 올림', r.rows['R-203'], [true, 111, 300]);
+    eq('BOM 에 핫포일 줄이 있으면 그것만 (50 × 2 = 100) · 쓰는 오더가 없으면 필요 0, 안전재고만', [r.own, r.none], [100, [true, 0, 100]]);
   });
 
   await sec('13. Codex 검토 (1.14.2): 하루씩 같이 돌리기 · 불량률이 부품 · 자재로 · 달력 조 수 0 · 오늘 전 필요한 날', async () => {

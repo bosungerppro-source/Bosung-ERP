@@ -37,7 +37,7 @@
   /** code 1개 안에 test 에 맞는 품목이 몇 개인가 (맞는 품목에서 멈춤 — 세트 안의 세트 · 색연필 안의 부품은 세지 않음) */
   function unitsIn(lp, code, test, d) { if (test(code)) return 1; if (d > 8) return 0; return (lp.get(code) || []).reduce((a, k) => a + C.num(k.qty || 1) * unitsIn(lp, k.child, test, d + 1), 0); }
   /** 결과 품목 1개 = 세트 sets 개 · 색연필 pens 개 (사용자 구성이 없으면 null) */
-  ERP.mrpUnits = function (code) { const lp = linesByParent(); code = String(code || '').trim(); if (!(lp.get(code) || []).length) return null; return { sets: unitsIn(lp, code, isSetCode, 0), pens: unitsIn(lp, code, isPenCode, 0) }; };
+  ERP.mrpUnits = function (code) { const lp = linesByParent(); code = ERP.inv ? ERP.inv.bomCode(code) : String(code || '').trim(); if (!(lp.get(code) || []).length) return null; return { sets: unitsIn(lp, code, isSetCode, 0), pens: unitsIn(lp, code, isPenCode, 0) }; };
 
   // ---------- MRP engine ----------
   /** lines: [{code, qty, unit: 'set'|'pcs'|'ea'}] -> {rows:[component rows], info:[per line], kpi}. opt.gross: 세미 · 부품 재고를 빼지 않는 총량 (1.13.9 현장 재고 원재료 환산)
@@ -56,7 +56,7 @@
     (lines || []).forEach(ln => {
       const code = String(ln.code || '').trim(); const qty = C.num(ln.qty); if (!code || !qty) return;
       const unit = ln.unit || 'pcs'; let route = null, pcs = qty, colors = 0, units, conv = null, alt = null;
-      const custom = lp.get(code);
+      const bc = ERP.inv ? ERP.inv.bomCode(code) : code; const custom = lp.get(bc); if (custom && bc !== code) alt = bc;   // 1.17.2: 같은 제품의 다른 BOM 코드
       let rows = bi.byRetail.get(code);
       if (!rows && !custom) { const b = ERP.bomFor(code); if (b.rows.length && !bi.byColor.has(code)) { rows = b.rows; if (b.key && b.key !== code) alt = b.key; } }   // 1.13.18: 비슷한 품번 BOM 을 쓰면 해석 칸에 알린다
       if (custom) {
@@ -64,7 +64,7 @@
         if (unit === 'set' && u.sets > 0) { units = qty / u.sets; if (u.sets !== 1) conv = { per: u.sets, by: 'set' }; }
         else if (unit === 'pcs' && u.pens > 0) { units = qty / u.pens; if (u.pens !== 1) conv = { per: u.pens, by: 'pcs' }; }
         else if (unit === 'set' && u.pens > 1) conv = { noSet: true, pens: u.pens };   // 낱개 카톤 (세트 없음): 결과 품목 개수 그대로 — 해석 칸에 알림 (색연필 수는 pcs 로)
-        explodeCustom(code, units, 0);
+        explodeCustom(bc, units, 0);
       } else if (rows && rows.length) {
         route = 'retail'; colors = rows.length;
         const ib = DB.rows('item_bom').find(x => x.item === code) || (alt ? DB.rows('item_bom').find(x => x.item === alt) : null); const perSet = (ib && ib.colors) || rows[0].n_colors || rows.length;

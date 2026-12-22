@@ -190,6 +190,15 @@
     const dAllow = (p) => 1 / (1 - Math.min(50, base.defect[p] || 0) / 100);
     const famOfItem = (c) => { const x = item(c); return x && x.line ? P.fam(INV.LINE_DIV[x.line] || x.line) : ''; };
     // via = 그 자재를 쓰는 공정 (부모를 만드는 공정), fam = 그 공정이 조립이면 부모의 조립 품목군. 자재마다 by['공정' 또는 'ASM|품목군'] = 양 (1.14.2 — 자재가 필요한 날)
+    // 1.17.2: 핫포일 = 새로 조립하는 수량 (불량률 포함) × 1. BOM 에 핫포일 줄이 있으면 그것을 쓴다
+    const foilItem = (c) => { const x = c ? item(c) : null; return x && INV.unitN(x.unit) === 'PCS' ? x.code : ''; };
+    const addFoil = (acc, foil, qty, fam) => { const c = foilItem(foil); if (!c || !(qty > 0)) return; const m = acc.mat[c] || (acc.mat[c] = { qty: 0, via: 'ASM', by: {} }); const k = 'ASM|' + (fam || ''); m.qty += qty; m.by[k] = (m.by[k] || 0) + qty; };
+    const LINE_OF = { Mini: 'MINI', Pencil: 'PEN', Dial: 'REG' };
+    /** BOM 없는 수주: 품목군 · 비고 (향기) · 고객 · 품번으로. 다이알은 BIC 과 크레욜라 품번 (04- 52- 68-) 만 */
+    const foilOfOrder = (f, p) => { const line = LINE_OF[f]; if (!line) return ''; const it = item(str(p.item_no)); const t = ((it ? it.name : '') + ' ' + str(p.mark)).replace(/향기\s*아님|무향/g, '');
+      const own = it && it.line === line ? str(INV.info(it.it).sub).toUpperCase() : ''; if (own && own !== 'CRA') return INV.foilOf(line, own);   // 품목에 세부가 있으면 그것
+      if (line === 'REG') return INV.foilOf(line, /bic/i.test(str(p.customer)) ? 'BIC' : /^(04|52|68)-/.test(str(p.item_no)) ? 'CRA' : 'ETC');
+      return INV.foilOf(line, /향기|silly|scent|smash|스매시/i.test(t) ? 'SIL' : line === 'PEN' && /bold\s*[\/&]?\s*bright/i.test(t) ? 'NEON' : 'CRA'); };
     function explode(code, qty, depth, acc, via, fam) {
       if (depth > 10 || !(qty > 0)) return;
       const x = item(code); const ch = kids.get(code) || []; const mk = depth === 0 ? 'PCK' : (madeBy.get(code) || '');
@@ -198,7 +207,8 @@
       let net = qty;
       if (depth > 0) { const have = poolOf(code); const t = Math.min(have, qty); pool.set(code, have - t); net = qty - t; if (t) fromStock[code] = (fromStock[code] || 0) + t; }
       if (depth > 0 && net > 0) {
-        if (mk === 'ASM') { const f = famOfItem(code); acc.asm[f] = (acc.asm[f] || 0) + net * dAllow('ASM'); }
+        if (mk === 'ASM') { const f = famOfItem(code); acc.asm[f] = (acc.asm[f] || 0) + net * dAllow('ASM');
+          if (x && !ch.some(k => INV.FOILS.indexOf(k.c.toUpperCase()) >= 0)) addFoil(acc, INV.foilOf(x.line, INV.info(x.it).sub), net * dAllow('ASM'), f); }
         else if (mk === 'INJ' || mk === 'REF' || mk === 'WRP') acc[mk] += net * dAllow(mk);
         else if (mk === '') acc.unknown[code] = (acc.unknown[code] || 0) + net;
       }
@@ -211,21 +221,21 @@
     // 진행 중 수주 줄 (납기 순)
     const ord = ords.filter(o => C.isOpen(o) && str(o.p.item_no) && (o.sets - o.packed) > 0).map(o => {
       const due = str(o.p.due).slice(0, 10);
-      return { id: o.p._id, po: str(o.p.po_no), none: C.isPoNone(o.p.po_no), item: str(o.p.item_no), kind: str(o.p.kind), customer: str(o.p.customer), due: isDate(due) ? due : '', st: o.st,
+      return { id: o.p._id, po: str(o.p.po_no), none: C.isPoNone(o.p.po_no), item: str(o.p.item_no), kind: str(o.p.kind), customer: str(o.p.customer), due: isDate(due) ? due : '', st: o.st, p: o.p,
         sets: o.sets, packed: Math.round(o.packed), rem: Math.round(o.sets - o.packed), pcs: num(o.p.pcs), color: num(o.p.color), units: ERP.mrpUnits ? ERP.mrpUnits(str(o.p.item_no)) : null };
     }).filter(o => scope === 'all' || !o.none)
       .sort((a, b) => (a.due || '9999').localeCompare(b.due || '9999') || a.po.localeCompare(b.po) || a.item.localeCompare(b.item));
     ord.forEach(o => {
       const acc = { INJ: 0, REF: 0, WRP: 0, asm: {}, mat: {}, unknown: {}, pck: 0, how: '', bom: true };
       const u = o.units; const pps = o.sets > 0 && o.pcs > 0 ? o.pcs / o.sets : o.color;
-      if (u && u.sets > 0) { acc.pck = o.rem * (u.pens > 0 ? u.pens / u.sets : pps); explode(o.item, o.rem / u.sets, 0, acc, 'PCK'); acc.how = L('BOM (결과 품목 1개 = ' + u.sets + ' set)', 'BOM (1 SP = ' + u.sets + ' bộ)'); }
-      else if (u && u.pens > 0) { const pcs = o.rem * (pps || 1); acc.pck = pcs; explode(o.item, pcs / u.pens, 0, acc, 'PCK'); acc.how = L('BOM (낱개 카톤 ' + u.pens + '개)', 'BOM (thùng lẻ ' + u.pens + ' cây)'); }
+      if (u && u.sets > 0) { acc.pck = o.rem * (u.pens > 0 ? u.pens / u.sets : pps); explode(INV.bomCode(o.item), o.rem / u.sets, 0, acc, 'PCK'); acc.how = L('BOM (결과 품목 1개 = ' + u.sets + ' set)', 'BOM (1 SP = ' + u.sets + ' bộ)'); }
+      else if (u && u.pens > 0) { const pcs = o.rem * (pps || 1); acc.pck = pcs; explode(INV.bomCode(o.item), pcs / u.pens, 0, acc, 'PCK'); acc.how = L('BOM (낱개 카톤 ' + u.pens + '개)', 'BOM (thùng lẻ ' + u.pens + ' cây)'); }
       else {   // BOM 없음: 수주의 품목군 · pcs 로 조립 (Glass 는 종이 권취) · 포장만
         acc.bom = false; const pcs = o.rem * (pps || 0); acc.pck = pcs; const f = P.fam(o.kind);
-        if (f === 'Glass') acc.WRP += pcs * dAllow('PCK') * dAllow('WRP'); else if (ASM_FAM.indexOf(f) >= 0 || capFams.has(f)) acc.asm[f] = (acc.asm[f] || 0) + pcs * dAllow('PCK') * dAllow('ASM');
+        if (f === 'Glass') acc.WRP += pcs * dAllow('PCK') * dAllow('WRP'); else if (ASM_FAM.indexOf(f) >= 0 || capFams.has(f)) { const q = pcs * dAllow('PCK') * dAllow('ASM'); acc.asm[f] = (acc.asm[f] || 0) + q; addFoil(acc, foilOfOrder(f, o.p), q, f); }
         acc.how = L('BOM 없음 — 수주 품목군 ' + (o.kind || '없음') + ' · pcs 로 ', 'Không có BOM — theo nhóm ' + (o.kind || '-') + ' · pcs: ') + (f === 'Glass' ? L('종이 권취 · 포장', 'quấn giấy · đóng gói') : acc.asm[f] ? L('조립 · 포장', 'lắp ráp · đóng gói') : L('포장', 'đóng gói')) + (pps ? '' : L(' (pcs 없음)', ' (không có pcs)'));
       }
-      acc.pck *= dAllow('PCK'); o.acc = acc;
+      acc.pck *= dAllow('PCK'); o.acc = acc; delete o.p;
     });
 
     // 근무일 · 공정마다 쌓은 능력

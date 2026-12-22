@@ -633,10 +633,20 @@
       return { byColor, byRefill, byRetail, lines, rec, prod };
     });
   }
+  /** 24차 (1.17.2): 수주 품번과 BOM 코드가 다른 같은 제품 (사용자 2026-12-22 "연결해줘 같은거다"). 품번에 BOM 이 직접 있으면 그것이 먼저 */
+  INV.BOM_SAME = { '8805085': 'BIC' };
+  INV.bomCode = (code) => { const c = str(code), t = INV.BOM_SAME[c]; const ln = bomIndex().lines; return t && !ln.has(c) && ln.has(t) ? t : c; };
+  /** 1.17.2: 조립품 1자루 = 핫포일 1개 (사용자 "조립수량으로 계산한다"). 제품군 · 세부 → 핫포일 코드. MARLIN 등 다른 다이알 · 클릭 펜슬은 이 핫포일을 쓰지 않는다 */
+  INV.FOILS = ['R-200', 'R-201', 'R-203', 'R-204', 'R-205', 'R-206', 'R-209'];
+  INV.foilOf = (line, sub) => { const s = up(sub);
+    if (line === 'MINI') return s === 'SIL' || s === 'SUP' ? 'R-203' : 'R-201';
+    if (line === 'PEN') return s === 'SIL' ? 'R-205' : s === 'NEON' ? 'R-206' : 'R-204';
+    if (line === 'REG') return s === 'BIC' ? 'R-209' : !s || s === 'CRA' ? 'R-200' : '';
+    return ''; };
   /** one-level components of an item for a production row. kids: [{code, per, basis:'main'|'pcs'|'set', raw?}] */
   function bomOf(item, proc, diag) {
     const B = bomIndex(); const code = item.code; const C0 = up(code); const st = INV.info(item).stage;
-    const custom = B.lines.get(code) || B.lines.get(C0);
+    const custom = B.lines.get(code) || B.lines.get(C0) || B.lines.get(INV.bomCode(code));
     if (custom && custom.length) return { src: 'custom', kids: custom.map(l => ({ code: str(l.child), per: num(l.qty || 1) * (1 + num(l.loss) / 100), basis: 'main' })) };
     // assembled pen (color code) -> parts
     const b = B.byColor.get(C0); const p = B.prod.get(C0);

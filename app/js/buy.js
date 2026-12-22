@@ -314,7 +314,8 @@
       // 1.14.1: 수주에 쓰는 품목 (따로 관리하는 재고 줄은 빼고) = 수주를 만들 양 (MRP, 파일 단위) + 안전재고 − 합계. 단위를 못 바꾸면 예전 방식
       const m = !x.pool && it ? mrp.get(up(it.code)) : null;
       const mrpNeed = m && m.need > 0 ? B.toBuy(it, m.need) : null; const mrpNoConv = !!(m && m.need > 0 && mrpNeed === null);
-      const byMrp = mrpNeed !== null && mrpNeed > 0 && total !== null;
+      const foil = !x.pool && it && INV.FOILS.indexOf(up(it.code)) >= 0;   // 1.17.2: 핫포일은 조립수량으로만 (필요한 오더가 없으면 0)
+      const byMrp = total !== null && ((mrpNeed !== null && mrpNeed > 0) || (foil && !mrpNoConv));
       const status = byMrp ? (mrpNeed + (safety || 0) - total > 1e-9 ? 'need' : 'ok') : (safety === null || proj === null ? 'na' : (proj < safety ? 'need' : 'ok'));
       // 1.11.3: 주문 단위 = 품목별로 넣은 값, 없으면 안전재고 자릿수 (백 단위 → 100, 천 단위 → 1,000 …) — 권장 주문량은 그 단위로 올림
       const step = x.step > 0 ? x.step : B.stepOf(safety);
@@ -325,7 +326,7 @@
       const late = open.filter(o => { const e = etaOf(o); return e && e < today; }).length;
       return { it, key, fl: !!x.fl, code: x.code, pool: x.pool, poolRow: x.poolRow || null, ord: x.ord, cat: x.cat, name: x.name, kr: x.kr, unit, bu, unitE: x.unitE, bal, balE, safety, fileInv, fileDate: x.fileDate, invDiff, ords, incs, open, incOpen, incQ, openQ, total,
         months, mv, conv, max, min, avg, last, lastKg, lastEa, lead, leadOwn: x.leadDays > 0, leadDays: x.leadDays, leadUse, status, sug, step, stepOwn: x.step > 0, eta, late, kgpe, etaOf,
-        mrpNeed, mrpFirst: m && m.first ? m.first : null, mrpNoConv, byMrp };
+        mrpNeed: byMrp && mrpNeed === null ? 0 : mrpNeed, mrpFirst: m && m.first ? m.first : null, mrpNoConv, byMrp };
     }
   });
   // 1.15.6 (사용자 2026-11-25 "현장재고 마이너스로 표시안되게 … 그냥 0으로", Codex 검토): 현장 재고 품목 (반제품 · 완제품) 이 해외 주문 품목이면
@@ -533,20 +534,26 @@
     const dates = Array.from(ds).sort().reverse();
     const ser = (iso) => Math.round((Date.UTC(+iso.slice(0, 4), +iso.slice(5, 7) - 1, +iso.slice(8, 10)) - Date.UTC(1899, 11, 30)) / 86400000);
     const r2 = (v) => (v === null || v === undefined || !isFinite(v) ? null : Math.round(v * 100) / 100);
+    // 1.17.2 (사용자 2026-12-22 "너가 만들어줘"): 주문량의 이유 — Total 오른쪽 네 칸. 부족량 = 필요한 양 + 안전재고 − (이번 주문을 뺀 합계)
+    const WHY = ['오더에 필요한 양', '안전재고', '부족량', '계산 기준'];
+    const why = (r) => { const now = r.ords.filter(o => o.date === d && o.status !== 'recv').reduce((a, o) => a + num(o.qty), 0); const need = r.byMrp ? r.mrpNeed : r.leadUse;
+      const lack = r.total === null || (!r.byMrp && r.safety === null) ? null : Math.max(0, need + (r.safety || 0) - (r.total - now));
+      const up1 = (v) => (v === null || r.bu === 'kg' ? r2(v) : Math.ceil(v - 1e-6));   // 개 품목은 올림
+      return [r.byMrp ? up1(r.mrpNeed) : null, r.safety, up1(lack), r.byMrp ? '오더' : r.pool ? r.pool + ' 따로 관리' + (r.leadUse ? ' · 월평균 ' + F.n(Math.round(r.avg)) + ' (' + r.lead + '일 ' + F.n(Math.round(r.leadUse)) + ')' : '') : r.leadUse ? '월평균 ' + F.n(Math.round(r.avg)) + ' (' + r.lead + '일 ' + F.n(Math.round(r.leadUse)) + ')' : '안전재고']; };
     const aoa = [[null, head.title || 'Bosung Vina Purchase of materials', null, 'Author : ', head.author || null], [null, null, null, 'Date : ', ser(today)], [],
-      [null, 'Category', 'Item Code', 'Item Name', 'Item Name Kr', 'Unit', 'Inventory', '입고예정'].concat(dates.map(ser), ['Total'])];
+      [null, 'Category', 'Item Code', 'Item Name', 'Item Name Kr', 'Unit', 'Inventory', '입고예정'].concat(dates.map(ser), ['Total'], WHY)];
     rows.forEach(r => aoa.push([null, r.cat || null, r.code, r.name || null, r.kr || null, r.unit || null, r2(B.showBal(r)), r.incQ || null].concat(
-      dates.map(dd => { const o = r.ords.find(x => x.date === dd && x.status !== 'recv'); return o ? num(o.qty) : null; }), [r2(B.showTot(r))])));
+      dates.map(dd => { const o = r.ords.find(x => x.date === dd && x.status !== 'recv'); return o ? num(o.qty) : null; }), [r2(B.showTot(r))], why(r))));
     const C0 = 8; const ws = X.utils.aoa_to_sheet(aoa); const cTot = C0 + dates.length; const NUM = '#,##0';   // C0 = 첫 주문일 칸 (I)
     const fmt = (r, c, z) => { const a = X.utils.encode_cell({ r, c }); if (ws[a]) ws[a].z = z; };
     fmt(1, 4, 'm/d/yy'); dates.forEach((dd, i) => fmt(3, C0 + i, 'mm"월" dd"일"'));
     for (let i = 4; i < aoa.length; i++) {
-      [6, 7].concat(dates.map((dd, k) => C0 + k)).forEach(c => fmt(i, c, NUM));   // 재고 · 입고예정 · 주문 수량
+      [6, 7].concat(dates.map((dd, k) => C0 + k)).forEach(c => fmt(i, c, NUM)); [1, 2, 3].forEach(k => { const v = aoa[i][cTot + k]; fmt(i, cTot + k, v === null || isInt(v) ? NUM : '#,##0.00'); });   // 재고 · 입고예정 · 주문 수량
       const a = X.utils.encode_cell({ r: i, c: cTot }); const v = aoa[i][cTot];
       ws[a] = { t: 'n', v: v === null ? 0 : v, f: 'SUM(G' + (i + 1) + ':' + X.utils.encode_col(cTot - 1) + (i + 1) + ')', z: NUM };
     }
     ws['!merges'] = [{ s: { r: 0, c: 1 }, e: { r: 1, c: 2 } }];
-    ws['!cols'] = [10, 19, 14, 27, 21, 7, 12, 11].concat(dates.map(() => 12), [12]).map(w => ({ wch: w }));
+    ws['!cols'] = [10, 19, 14, 27, 21, 7, 12, 11].concat(dates.map(() => 12), [12, 16, 12, 12, 30]).map(w => ({ wch: w }));
     const wb = X.utils.book_new(); X.utils.book_append_sheet(wb, ws, (head.sheet || 'Oder Korea').slice(0, 31));
     return { wb, name: today.slice(2).replace(/-/g, '') + ' 자재구매.xlsx', dates };
   };
