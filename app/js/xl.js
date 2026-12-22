@@ -938,10 +938,11 @@
   };
   /** returns jobs: {sheet, id, table, label, rows, mode, ...} */
   XL.analyze = function (wb, ctxOpt) {
-    let jobs = []; const book = {};   // 같은 통합 문서인지 (이름이 같은 다른 파일의 조립 시트를 합치지 않게)
+    let jobs = []; const whSheets = new Set(); const book = {};   // 같은 통합 문서인지 (이름이 같은 다른 파일의 조립 시트를 합치지 않게)
     wb.SheetNames.forEach(name => {
       const ws = wb.Sheets[name]; if (!ws || !ws['!ref']) return;
       let found; try { found = XL.detectSheet(name, ws); } catch (e) { console.error(e); found = []; }
+      if (found.some(f => f.id === 'wh_ledger')) whSheets.add(name);
       found.forEach(f => {
         try {
           const M = matrix(ws, null, f.id === 'recipes' || f.id === 'recipes_usage' ? 90 : 40); const ctx = Object.assign({ sheet: name }, ctxOpt || {});
@@ -958,6 +959,9 @@
       });
       if (!found.length) jobs.push({ sheet: name, id: 'unknown', table: null, rows: [], label: name, unknown: true, include: false });
     });
+    // 23차 (1.17.1): 창고 자재 파일 (KHO NVL) 은 입출고장 시트 (Nhập - xuất) 만 읽는다 — Oder Korea · 전표 · 거래처 시트는 읽지 않음 (사용자 2026-12-22)
+    // 자료 줄이 없거나 읽지 못한 입출고장이어도 다른 시트로 재고가 바뀌지 않게 뺀다
+    if (whSheets.size) { const left = wb.SheetNames.filter(n => !whSheets.has(n)); jobs = jobs.filter(j => whSheets.has(j.sheet)); jobs.forEach(j => { if (j.S) j.S.leftSheets = left; }); }
     jobs.forEach(j => { j.book = book; }); jobs = finishAsm(jobs);
     // 22차: 반장 일보 파일에 함께 든 기준표 시트 (예: 리필 파일의 Sheet2) 는 일보를 올릴 때마다 바뀌지 않게 기본으로 넣지 않는다
     if (jobs.some(j => /^foreman-/.test(j.id))) jobs.forEach(j => { if (!/^foreman-/.test(j.id) && j.table && j.include) { j.include = false; j.label = (j.label || '') + L(' · 일보에 딸린 기준표 (넣지 않음)', ' · bảng tham chiếu kèm báo cáo (không nhập)'); } });

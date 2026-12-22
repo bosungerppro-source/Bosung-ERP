@@ -600,7 +600,7 @@
     const res = resOf(S0, preview); const open = [], adj = []; let neg = 0;
     S0.items.forEach((o, k) => {
       const v = res.map.get(k); if (!v) return;
-      const end = qtyIn(v.unit, o.endKg, o.endEa, o.kgpe); let inQ = 0, outQ = 0;
+      const end = qtyIn(v.unit, o.endKg, v.unit === 'kg' && !o.endKg && Math.abs(o.endEa) < 0.5 ? 0 : o.endEa, o.kgpe); let inQ = 0, outQ = 0;
       o.rows.forEach(r => { inQ += qtyIn(v.unit, r.inKg, r.inEa, o.kgpe); outQ += qtyIn(v.unit, r.outKg, r.outEa, o.kgpe); });
       let q = Math.round((end - inQ + outQ) * 10000) / 10000;
       if (q < -1e-6) { neg++; adj.push({ code: v.code, name: v.name, unit: v.unit, qty: q }); q = 0; }
@@ -612,6 +612,7 @@
     const w = whOpenRows(job.S, true); const ex = DB.rows('stock_open').filter(r => r.scope === 'WH' && r.grp !== 'floor' && r.grp !== 'wh');
     const parts = [[L('품목', 'Mã'), w.open.length, 'info'], [L('기초재고 있는 품목', 'Mã có tồn đầu'), w.open.filter(r => r.qty).length, 'neutral']];
     if (w.neg) parts.push([L('계산하면 마이너스 → 0 (마지막 날 조정으로 기말 재고에 맞춤)', 'Âm → 0 (điều chỉnh ngày cuối)'), w.neg, 'warn']);
+    const oa = whOldAdj(job.S, true).length; if (oa) parts.push([L('예전 자재구매 재고 맞춤은 지움 (이 파일 재고로)', 'Xóa điều chỉnh cũ từ file mua NVL (theo tồn file này)'), oa, 'neutral']);
     return { parts, detail: L('기준일 ', 'Ngày tồn đầu ') + job.S.basis + L(' (첫 입출고일 전날) · 창고 범위', ' (trước ngày đầu tiên) · phạm vi Kho') + (ex.length ? L(' · 이 파일에 없는 창고 기초재고 ' + ex.length + '행은 그대로 (기준일만 ' + job.S.basis + ' 로)', ' · ' + ex.length + ' dòng tồn đầu khác giữ nguyên') : '') };
   }
   function applyWhOpen(job) {
@@ -620,7 +621,8 @@
     DB.t.stock_open = keep; DB.addMany('stock_open', w.open.map(r => pick(r)));
     DB.meta.openDate = Object.assign({}, DB.meta.openDate, { WH: job.S.basis }); DB.saveMeta();
     job.S.adj = w.adj;
-    return { added: w.open.length, removed, neg: w.neg };
+    const oa = whOldAdj(job.S); if (oa.length) DB.remove('stock_tx', oa.map(t => t._id));
+    return { added: w.open.length, removed: removed + oa.length, neg: w.neg };
   }
   /** 입출고 줄 → 재고 수불 (출고는 창고에서 빠짐) */
   function whTxRows(S0, adjList, preview) {
@@ -637,11 +639,17 @@
       note: L('기말 재고 − 입고 + 출고 < 0 → 기초재고 0, 차이를 조정', 'Cuối kỳ − nhập + xuất < 0 → tồn đầu 0, điều chỉnh chênh lệch'), src: 'wh' }));
     return { rows: out.concat(adj), skipped, adj: adj.length };
   }
+  /** 1.17.1: 입출고 기간 안에 자재구매 파일로 맞춘 조정 (src 'buy') — 기초재고를 파일의 기말 재고에서 다시 계산하므로 남겨 두면 두 번 맞춰진다 */
+  function whOldAdj(S0, preview) {
+    const codes = new Set(Array.from(resOf(S0, preview).map.values()).map(v => up(v.code)));
+    return DB.rows('stock_tx').filter(t => t.src === 'buy' && t.kind === 'ADJ' && t.date >= S0.first && t.date <= S0.last && codes.has(up(t.code)));
+  }
   function previewWhTx(job) {
     const t = whTxRows(job.S, whOpenRows(job.S, true).adj, true); const by = {}; t.rows.forEach(r => { by[r.kind] = (by[r.kind] || 0) + 1; });
     const parts = Object.keys(by).map(k => [ERP.txKindName(k), by[k], 'info']);
     if (t.skipped) parts.push([L('맞출 품목이 없는 줄 (건너뜀)', 'Dòng không có mã để khớp (bỏ qua)'), t.skipped, 'warn']);
-    return { parts, detail: F.d(job.S.first) + ' ~ ' + F.d(job.S.last) + L(' · 출고는 창고 재고에서 빠집니다 (생산 투입 · 외주 · 반품 등은 용도 칸에)', ' · Xuất = trừ tồn kho (mục đích ghi ở cột riêng)') };
+    const left = job.S.leftSheets || [];
+    return { parts, detail: F.d(job.S.first) + ' ~ ' + F.d(job.S.last) + L(' · 출고는 창고 재고에서 빠집니다 (생산 투입 · 외주 · 반품 등은 용도 칸에)', ' · Xuất = trừ tồn kho (mục đích ghi ở cột riêng)') + (left.length ? L(' · 읽지 않은 시트: ', ' · Sheet không đọc: ') + left.join(', ') : '') };
   }
   function applyWhTx(job) {
     const t = whTxRows(job.S, job.S.adj); const all = DB.rows('stock_tx');   // 조정 줄은 기초재고를 넣었을 때만

@@ -213,6 +213,34 @@ function ecountBook(rows) {
   });
 
   // ------------------------------------------------------------------------------------------
+  await sec('6-2. 창고 자재 파일은 입출고장 시트만 읽음 · 예전 자재구매 재고 맞춤은 지움 (1.17.1)', async () => {
+    const korea = [['Category', 'Item Code', 'Item Name', 'Item Name Kr', 'Safety stock', 'Unit', 'Inventory', '입고예정', 'Total'], ['Raw materials', 'R-100', 'Polypropylene', 'PP', 100, 'kg', 777, null, 777]];
+    const wb = ledgerBook(WH); XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(korea), 'Oder Korea');
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([['Mã ĐV', 'Tên'], ['ZZ1', 'KHONG DOC']]), 'DMDV');
+    const f2 = path.join(xdir, 'kho_3_sheets.xlsx'), f3 = path.join(xdir, 'oder_korea.xlsx'); XLSX.writeFile(wb, f2);
+    const w3 = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(w3, XLSX.utils.aoa_to_sheet(korea), 'Oder Korea'); XLSX.writeFile(w3, f3);
+    await ev(async () => { const add = (code, date, qty) => ERP.db.add('stock_tx', { date, kind: 'ADJ', to_scope: 'WH', code, qty, unit: 'kg', src: 'buy', purpose: '자재구매 파일 재고 맞춤' });
+      add('R-100', '2026-03-01', 40); add('BK48', '2026-08-01', 5); add('R-999', '2026-03-01', 1); await ERP.db.flush(); });
+    eq('올리기 전: 예전 조정이 겹쳐 재고가 다름', await ev(() => ERP.calc.stock().get('R-100').bal), 180);
+    const load = async (f) => { await ev(() => { ERP.state.dataTab = 'import'; ERP.state.imp = { jobs: [] }; ERP.goto('data'); ERP.render(); }); await A.waitForTimeout(300);
+      await A.setInputFiles('.drop input[type=file]', [f]); await A.waitForFunction(() => ERP.state.imp.jobs.length >= 1, null, { timeout: 60000 }); await A.waitForTimeout(300);
+      return ev(() => ERP.state.imp.jobs.map(x => [x.sheet, x.id, x.kind, x.include !== false])); };
+    const alone = await load(f3);
+    ok('Oder Korea 만 있는 파일은 그대로 자재구매로 읽음', alone.some(x => x[1] === 'buy_list'), alone);
+    const fE = path.join(xdir, 'kho_empty.xlsx'), wE = ledgerBook([]); XLSX.utils.book_append_sheet(wE, XLSX.utils.aoa_to_sheet(korea), 'Oder Korea'); XLSX.writeFile(wE, fE);
+    const em = await load(fE); ok('입출고장에 자료 줄이 없어도 Oder Korea 는 읽지 않음', !em.some(x => x[0] === 'Oder Korea') && !em.some(x => x[3]), em);
+    const j = await load(f2);
+    eq('입출고장 시트의 작업 4개만', j.map(x => [x[0], x[1], x[3]]), Array(4).fill(['Nhập - xuất', 'wh_ledger', true]));
+    const pv = await ev(() => { const x = ERP.state.imp.jobs.find(q => q.kind === 'wh_ledger_tx'), o = ERP.state.imp.jobs.find(q => q.kind === 'wh_ledger_open'); const p = x.preview(x); return { d: p.detail, n: (o.preview(o).parts.find(q => /예전 자재구매/.test(q[0])) || [])[1] }; });
+    ok('미리보기: 읽지 않은 시트 이름 · 지울 예전 조정 1', /읽지 않은 시트: Oder Korea, DMDV/.test(pv.d) && pv.n === 1, pv);
+    await A.click('text=선택 항목 모두 반영'); for (let i = 0; i < 3; i++) { await A.waitForTimeout(500); const m = await A.$('.modal .modal-foot button:last-child'); if (m) await m.click(); }
+    await A.waitForFunction(() => !!Array.from(document.querySelectorAll('main h3')).find(x => /반영 결과/.test(x.textContent)), null, { timeout: 60000 });
+    const r = await ev(() => ({ r100: ERP.calc.stock().get('R-100').bal, bk48: ERP.calc.stock().get('BK48').bal, adj: ERP.db.rows('stock_tx').filter(t => t.src === 'buy').map(t => t.code).sort(), buy: !!(ERP.inv.item('R-100') || {}).buy, zz: ERP.db.rows('partners').some(p => p.code === 'ZZ1') }));
+    eq('재고 = 파일의 기말 재고 (Oder Korea 의 777 은 안 씀) · 파일 뒤 날짜와 파일에 없는 품목의 조정은 남음', r, { r100: 140, bk48: 65, adj: ['BK48', 'R-999'], buy: false, zz: false });
+    await ev(async () => { const D = ERP.db; D.remove('stock_tx', D.rows('stock_tx').filter(t => t.src === 'buy').map(t => t._id)); await D.flush(); });
+  });
+
+  // ------------------------------------------------------------------------------------------
   await sec('7. 화면 · 오류 없음', async () => {
     await ev(() => { ERP.state.txl = { from: '2026-01-01', to: '2026-12-31', kind: '', src: '', q: '', page: 0 }; ERP.goStock('ledger'); ERP.render(); }); await A.waitForTimeout(300);
     const t = await ev(() => document.querySelector('main').innerText);

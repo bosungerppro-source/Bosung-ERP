@@ -472,6 +472,10 @@ Dán nguyên prompt dưới đây vào Claude để tạo lại hoặc mở rộ
 - `ERP.cpCode`: `CP(CL|NO|PS)` + 숫자 3자리 + `A` 만. 다른 A 코드 (R-031A · 04-…-005A) · 포장 (PCK, 코드 = 수주 품번) 은 그대로. 현장 재고 실사 · ECOUNT 품목 · BOM 업로드에는 넣지 않았다.
 - 시험: `npm run test:v21` 8장.
 
+**1.17.1 (2026-12-22) — 창고 자재 파일은 입출고 시트만** (사용자 2026-12-22 "이파일은 자재재고 수량만 보는거다" · "order korea 는 저 형식만 … 숙지하고 … 업로드시 읽지 않는다")
+- 한 통합 문서에 `wh_ledger` (Nhập - xuất) 가 있으면 `XL.analyze` 가 다른 시트의 작업을 모두 뺀다. Oder Korea 만 있는 파일은 예전처럼 `buy_list` 로 읽는다.
+- F = 코드, G = 상위 코드, L · M = 입고, N · O = 창고 → 생산, P · Q = 재고 (무게 · 수량). 기초재고 = 기말 − 입고 + 출고 이므로 기간 안의 `src: 'buy'` 조정은 반영할 때 지운다 (`whOldAdj`).
+
 **1.17.0 (2026-12-22) — 작업반장 일보 · 불량률 관리 (22차)** (사용자 2026-12-22 "작업반장들이 실제로 사용하는 엑셀형식을 업로드할거고 반장들 컴퓨터에 erp설치해서 직접 업로드하게 할거다" · "반장 파일 우선")
 - 출처 `source: 'foreman'`. 읽기는 `xl.js` 의 `foreman-pck` · `foreman-ref` · `foreman-asm` · `foreman-wrp` (머리글 이름으로 칸을 찾음, 'daily' 보다 앞). 일보인지 볼 때는 `XL.isDaily(r)` 를 쓴다.
 - 반장 파일 우선: 반장 일보는 그날 · 공정의 history · daily-report · template 줄을 언제나 바꾸고, 다른 업로드는 `XL.foremanDays()` 의 날을 건너뛴다. 이 규칙을 깨면 불량 · 로스가 지워진다.
