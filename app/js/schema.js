@@ -71,12 +71,14 @@
       { k: 'part', ko: '부품(사출)', vi: 'Chi tiết (ép)', t: 't' },
       { k: 'code', ko: '코드', vi: 'Mã hàng', t: 't', list: 1 },
       { k: 'item', ko: '재고 품목코드', vi: 'Mã hàng tồn kho', t: 't' },
+      { k: 'retail_no', ko: '리테일 번호', vi: 'Mã hộp (Retail No)', t: 't' },   // 22차: 포장 반장 일보
       { k: 'name', ko: '품명/색상', vi: 'Tên/Màu', t: 't', list: 1 },
       { k: 'po_no', ko: 'PO 번호', vi: 'Số PO', t: 't' },
       { k: 'po_qty', ko: 'PO 수량', vi: 'SL PO', t: 'n' },
       { k: 'plan_qty', ko: '계획수량', vi: 'SL kế hoạch', t: 'n', list: 1 },
       { k: 'ok_qty', ko: '양품수량', vi: 'SL đạt', t: 'n', list: 1 },
       { k: 'ng_qty', ko: '불량수량', vi: 'SL lỗi (NG)', t: 'n', list: 1 },
+      { k: 'loss_kg', ko: '로스(kg)', vi: 'Hao hụt (kg)', t: 'n' },   // 22차: 리필 반장 일보 Loss Weight
       { k: 'ok_ea', ko: '환산 pcs', vi: 'Quy đổi pcs', t: 'n' },
       { k: 'ok_ct', ko: '박스 (CT)', vi: 'Thùng (CT)', t: 'n' },
       { k: 'unit', ko: '단위', vi: 'Đơn vị', t: 't' },

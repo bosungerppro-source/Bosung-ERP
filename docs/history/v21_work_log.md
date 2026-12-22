@@ -70,3 +70,4 @@
 - 재현: `test:v21` 8장 6개 실패 (누적 이력 · 일일 일보 · 일보 양식 · 업로드 양식) → `ERP.cpCode` · `ERP.prodCode` (schema.js), `XL.analyze` · `dailyDiv` (xl.js), 일보 입력 저장 (p_production.js) 뒤 통과.
 - Codex 읽기 전용 검토: 1개 — 일보 조회의 추가 / 수정 창이 빠짐 → 맞음, `beforeSave` 로 고치고 시험 더함.
 - 시험 (이 PC): v21 74 · v20 94 · v19 · v18 205 · v17 216 · v16 85 · v15 165 · v14 51 · v13 39 · v12 126 · v11 50 · v8 72 · v7 148 (ERP_PREV = 1.16.0) · assistant 305 통과. v9 86 / 87 — '쓸 수 없는 폴더' 시험이 리눅스 경로 `/proc` 를 써서 Windows 에서만 실패 (1.16.0 도 같음).
+- 올림 `18bc7f8` → 자동 업데이트 시험 (Windows) 성공 (Actions 50953972689) → Release v1.16.1 (Actions 50955808541, 2026-12-22 02:42 UTC). 설치 파일 `D:\ERP\02_installer\ColorPencil-ERP-Setup-1.16.1.exe` 114,245,370 bytes.

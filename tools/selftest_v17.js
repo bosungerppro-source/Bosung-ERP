@@ -574,12 +574,12 @@ const FLOOR = '2026-08-31', EC = '2026-06-30';
       DB.replace('items', DB.rows('items').concat([it('BM03', 'SCARLET', 'WIP01-MINI-BRR-BM03'), it('BR08', 'BLUE', 'WIP01-REG-BRR-BR08'), it('FD10', 'BLUE', 'WIP01-REG-BRR-FD10'), it('SP-T1', 'TAN', 'WIP04-PEN-SP-SP-T1'),
         it('NP-B', 'BLACK', 'WIP02-PEN-NCONE-NP-B'), it('PH', 'PENCIL HOLDER', 'WIP03-PEN-HD-PH'), it('MH', 'MINI HOLDER', 'WIP03-MINI-HD-MH'), it('case', 'case', 'WIP03-PEN-HD-CASE')]));
       DB.replace('prod_log', [{ date: '2026-06-20', process: 'INJ', shift: 'D', source: 'history', machine_no: '3', division: 'Pencil', part: 'Spoon', code: 'Spoon', ok_qty: 5000, raw_material: 'GPPS', raw_kg: 100 }]); await DB.flush(); });   // 예전 이력 (기초재고 기준일 06-30 전 — 재고 계산 밖)
-    // 사출 생산일보 (공장 양식): A1 날짜 · 4행 머리글 · 호기 × 주야 줄 · 합계 줄 · Q 칸 (무시) — 중량수량 = 생산 수량, 중량(kg) = 원료 사용량
+    // 사출 생산일보 (공장 양식): A1 날짜 · 4행 머리글 · 호기 × 주야 줄 · 합계 줄 · Q 칸 (무시) — 수량 = 생산 수량 (22차 — 예전 중량수량), 중량(kg) = 원료 사용량
     const jobs = await ev(() => { const X = window.XLSX; const wb = X.utils.book_new();
       const H = ['호기', null, '종류품명', '품명', '색상명', '가동시간', '캐비티', '캐비티2', '톤수', 'CT', '중량(kg)', '사출시간', 'Shot수', '수량', '수리현황', '중량수량'];
-      const r = (no, sh, div, part, col, kg, qty, rep) => [no, sh, div, part, col, kg ? 8 : null, 64, 60, 'F250', 20, kg, 47, kg ? 356 : null, kg ? 21360 : 0, rep || null, qty, null, 999];
+      const r = (no, sh, div, part, col, kg, qty, rep) => [no, sh, div, part, col, kg ? 8 : null, 64, 60, 'F250', 20, kg, 47, kg ? 356 : null, qty, rep || null, kg ? 21360 : 0, null, 999];
       const M = [[46322, null, null, null, null, '사 출 생 산 현 황'], [], [null, null, null, 'PHÂN LOẠI HÀNG', 'Tên màu sắc'], H.concat([null, 'Q 무시']),
-        r(1, 'DAY', 'Mini', 'Barrel', 'SCARLET', 53.4, 21106.7194), r(1, 'NIGHT', 'Mini', 'Barrel', null, null, 0),   // 중량수량은 수식 (중량 ÷ 개당 g) 이라 소수 → 반올림
+        r(1, 'DAY', 'Mini', 'Barrel', 'SCARLET', 53.4, 21107), r(1, 'NIGHT', 'Mini', 'Barrel', null, null, 0),
         r(2, 'DAY', 'dial', 'Barrel', 'BLUE', 87.4, 21010), r(3, 'DAY', 'regular', 'Barrel', 'BLACK', 156.2, 37548), r(4, 'DAY', 'pencil', 'Spoon', 'TAN', 49.6, 36471, '금형 수리'),
         r(5, 'DAY', 'Mini', 'Spoon', 'PS', 90.9, 68864), r(6, 'DAY', 'Pencil', 'holder', 'HDPE', 14.7, 63913), r(7, 'NIGHT', 'Pencil', 'Nose cone', 'BLACK', 13.1, 27872),
         r(8, 'DAY', 'Dial Mini', 'Barrel', 'SCARLET', 20, 8000), r(9, 'DAY', 'Pencil', 'case', null, 5, 1200), r(10, 'DAY', 'Pencil', 'core', 'RED', 3, 500),
@@ -588,16 +588,16 @@ const FLOOR = '2026-08-31', EC = '2026-06-30';
       const back = X.read(X.write(wb, { bookType: 'xlsx', type: 'array' }), { type: 'array', cellDates: false, cellNF: true });
       ERP.state.injJobs = ERP.xl.analyze(back, {});
       return ERP.state.injJobs.map(j => ({ id: j.id, table: j.table, proc: j.proc, date: j.date, mode: j.mode, note: j.note || '', rows: j.rows.map(o => [o.shift, o.machine_no, o.division, o.part, o.name || '', o.code || '', o.item || '', o.ok_qty, o.raw_material || '', o.raw_kg]) })); });
-    eq('인식: 사출 생산일보 하나 (사출 · 생산 일보 표 · 날짜 A1)', jobs.map(j => [j.id, j.table, j.proc, j.date, j.mode]), [['inj-daily', 'prod_log', 'INJ', '2026-10-27', 'range']]);
+    eq('인식: 사출 생산일보 하나 (사출 · 생산 일보 표 · 날짜 A1)', jobs.map(j => [j.id, j.table, j.proc, j.date, j.mode]), [['foreman-inj', 'prod_log', 'INJ', '2026-10-27', 'range']]);
     // 못 맞춘 줄은 코드를 비움 — 부품 이름의 일반 품목 (10-27 ERP CODE 의 'Barrel' 등) 으로 재고에 들어가지 않고 생산 반영의 '해결할 항목' 에 (사용자가 고른 "못 맞춘 줄은 해결할 항목")
-    eq('줄: 생산이 있는 줄만 · 수량 = 중량수량 (반올림) · 품목군 정리 (dial · regular → Dial, Dial Mini → Mini, pencil → Pencil) · 부품 + 품목군 + 색 → 품목 (Dial barrel 은 BR 계열, 못 맞추면 코드 비움) · 원료 = 부품별 · kg = 중량', jobs[0].rows, [
+    eq('줄: 생산이 있는 줄만 · 수량 = 수량 칸 (22차) · 품목군 정리 (dial · regular → Dial, Dial Mini → Mini, pencil → Pencil) · 부품 + 품목군 + 색 → 품목 (Dial barrel 은 BR 계열, 못 맞추면 코드 비움) · 원료 = 부품별 · kg = 중량', jobs[0].rows, [
       ['D', '1', 'Mini', 'Barrel', 'SCARLET', 'BM03', 'BM03', 21107, 'PP', 53.4], ['D', '2', 'Dial', 'Barrel', 'BLUE', 'BR08', 'BR08', 21010, 'PP', 87.4], ['D', '3', 'Dial', 'Barrel', 'BLACK', '', '', 37548, 'PP', 156.2],
       ['D', '4', 'Pencil', 'Spoon', 'TAN', 'SP-T1', 'SP-T1', 36471, 'PS', 49.6], ['D', '5', 'Mini', 'Spoon', 'PS', '', '', 68864, 'PS', 90.9], ['D', '6', 'Pencil', 'Holder', 'HDPE', 'PH', 'PH', 63913, 'HDPE', 14.7],
       ['N', '7', 'Pencil', 'Nose cone', 'BLACK', 'NP-B', 'NP-B', 27872, 'PP', 13.1], ['D', '8', 'Mini', 'Barrel', 'SCARLET', 'BM03', 'BM03', 8000, 'PP', 20], ['D', '9', 'Pencil', 'Case', '', 'case', 'case', 1200, 'PP', 5],
       ['D', '10', 'Pencil', 'Core', 'RED', '', '', 500, 'LDPE', 3]]);
     ok('알림: 품목을 못 맞춘 줄과 까닭 (품목에 없는 색 · 색 칸이 원료 이름 · 품목 단계를 모르는 부품)', /3호기 Barrel · Dial · BLACK \(품목에 없는 색\)/.test(jobs[0].note) && /5호기 Spoon · Mini · PS \(색 칸이 원료 이름\)/.test(jobs[0].note) && /10호기 Core/.test(jobs[0].note) && !/1호기|2호기|4호기|6호기|7호기|8호기|9호기/.test(jobs[0].note), jobs[0].note);
     eq('나머지 칸도 기록 (분석용): 호기 · 기계 · 가동(분) · 캐비티 · 캐비티2 · CT · 사출시간 · Shot수 · 수량 · 수리현황 · 출처', await ev(() => { const o = ERP.state.injJobs[0].rows[3]; return [o.machine_no, o.machine, o.work_min, o.cavity, o.cavity2, o.ct, o.inj_time, o.shots, o.shot_qty, o.remark, o.weight_kg, o.source]; }),
-      ['4', 'F250', 480, 64, 60, 20, 47, 356, 21360, '금형 수리', 49.6, 'daily-report']);
+      ['4', 'F250', 480, 64, 60, 20, 47, 356, 36471, '금형 수리', 49.6, 'foreman']);
     // 반영 → 현장 재고: 맞춘 품목에 생산 입고 (현장 실사일 다음 날부터), 원료는 빼지 않음 (11차 규칙)
     await ev(async () => { ERP.xl.apply(ERP.state.injJobs[0]); await ERP.db.flush(); });
     eq('반영: 사출 일보 10줄 → 생산 일보 (모두 사출)', await ev(() => ERP.db.rows('prod_log').filter(r => r.date === '2026-10-27').map(r => r.process + ' ' + (r.item || '-')).join(',')), 'INJ BM03,INJ BR08,INJ -,INJ SP-T1,INJ -,INJ PH,INJ NP-B,INJ BM03,INJ case,INJ -');

@@ -340,10 +340,10 @@
     const pnOf = (s) => { const a = s ? procsOf(s) : ['ASM']; return a.length === 1 ? ERP.procName(a[0]) + ' ' : ''; };   // 1.13.14: 공정이 여럿이면 이름 없이
     const tabs = [{ id: 'log', label: L('일보 조회/관리', 'Danh sách báo cáo') }, { id: 'entry', label: L('일보 입력', 'Nhập báo cáo') },
       { id: 'analysis', label: L('일별 ' + pnOf(ERP.state.pan) + '생산량', 'Sản lượng ' + pnOf(ERP.state.pan) + 'theo ngày') }, { id: 'monthly', label: L('월별 ' + pnOf(ERP.state.pmon) + '생산량', 'Sản lượng ' + pnOf(ERP.state.pmon) + 'theo tháng') },
-      { id: 'raw', label: L('원재료 사용량', 'NL sử dụng') }, { id: 'machines', label: L('설비', 'Máy móc') }, { id: 'procs', label: L('공정 설정', 'Cài đặt công đoạn') }];
+      { id: 'defect', label: L('불량률 관리', 'Quản lý tỷ lệ lỗi') }, { id: 'raw', label: L('원재료 사용량', 'NL sử dụng') }, { id: 'machines', label: L('설비', 'Máy móc') }, { id: 'procs', label: L('공정 설정', 'Cài đặt công đoạn') }];
     const host = h('div', { class: 'card' });
     root.append(ERP.tabs(tabs, st, (id) => { ERP.state.prodTab = id; ERP.render(); }), host);
-    ({ log: logTab, entry: entryTab, analysis: analysisTab, monthly: monthlyTab, raw: rawTab, machines: machinesTab, procs: procTab })[st](host);
+    ({ log: logTab, entry: entryTab, analysis: analysisTab, monthly: monthlyTab, defect: ERP.defectTab, raw: rawTab, machines: machinesTab, procs: procTab })[st](host);
   } };
 
 })();

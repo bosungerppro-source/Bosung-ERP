@@ -505,22 +505,29 @@
     return { code: '', name: '', conf: 'none', how: 'none', cands: sc.slice(0, 6).map(x => x[0].code) };
   }
   INV.pickPart = pickPart;
-  const PART_OF_INJ = { BARREL: 'WIP01', NOSECONE: 'WIP02', NOSE: 'WIP02', HOLDER: 'WIP03', PLUG: 'WIP03', CASE: 'WIP03', SPOON: 'WIP04' };
+  const PART_OF_INJ = { BARREL: 'WIP01', NOSECONE: 'WIP02', NOSE: 'WIP02', HOLDER: 'WIP03', PLUG: 'WIP03', BACKPLUG: 'WIP03', CASE: 'WIP03', SPOON: 'WIP04' };
   /** 1.13.15 (사용자 2026-10-28 사출 생산일보 "품명은 barrel 은 wip01 spoon 은 wip04 erp code 와 매칭 … 색상명은 barrel blue 이면 bom에서 검색해서 코드와 erp코드 매칭"):
    *  사출 부품 (품명) + 품목군 (종류품명) + 색상명 → 품목. 단계 = PART_OF_INJ, 계열 = 품목군, 품목 이름 = 색. 같은 색이 여럿이면 Dial barrel 은 BR 계열 (사용자 "BR 계열").
    *  색 칸이 비었거나 원료 이름 (PP · PS · HDPE …, 사용자 "pp/ps/hdpe는 무시") 이면 색 없는 부품 (홀더 · 케이스) 만: 이름에 계열 · 부품이 든 품목 → 부품 이름 그대로인 품목 → 그 계열에 하나뿐인 품목.
    *  → { item } 또는 { why: 'part' (단계 모르는 부품) · 'none' (품목에 없는 색) · 'many' (cands) · 'raw' (색 칸이 원료 이름) · 'nocolor' } */
-  const RAW_WORD = /^(PP|PS|GPPS|HIPS|HDPE|LDPE|ABS|PE|PVC|PET)$/;
+  const RAW_WORD = /^(PP|PS|GPPS|HIPS|HDPE|LDPE|ABS|PE|PVC|PET)(WHITE|NATURAL)?$/;   // 22차: PPWHITE = 색을 안 넣은 원료
+  // 22차 (반장 사출 파일): 색 이름 견주기 — 꼬리말 ([Nose cone] · (BIC)) 을 떼고 LIGHT · L.T = LT. 그래도 없으면 한 글자만 다른 색 하나 (첫 글자가 같을 때만: YELLOW 와 F.YELLOW 를 섞지 않게)
+  const colorKey = (s) => normName(String(s || '').replace(/CLASSIC|클래식|NEON|네온|PASTEL|파스텔/gi, ' ').replace(/[\[(（][^\])）]*[\])）]?/g, ' ')).replace(/^LIGHT(?=.)/, 'LT');
+  const oneOff = (a, b) => { if (a === b || a[0] !== b[0] || Math.abs(a.length - b.length) > 1 || Math.min(a.length, b.length) < 5) return false; let i = 0; while (i < a.length && a[i] === b[i]) i++; let x = a.length - 1, y = b.length - 1; while (x >= i && y >= i && a[x] === b[y]) { x--; y--; } return x - i <= 0 && y - i <= 0; };
   INV.injItem = function (part, div, color) {
     const stg = PART_OF_INJ[normName(part)]; if (!stg) return { why: 'part' };
     const line = INV.lineOfDiv(div); const c = byStageLine().get(stg + '|' + line) || []; const col = normName(color);
     if (col && !RAW_WORD.test(col)) {
-      const hit = c.filter(x => normName(x.name) === col);
-      if (hit.length === 1) return { item: hit[0] };
-      if (hit.length > 1) { const br = line === 'REG' && stg === 'WIP01' ? hit.filter(x => /^BR/i.test(String(x.code))) : []; return br.length === 1 ? { item: br[0] } : { why: 'many', cands: hit.map(x => x.code) }; }
+      const ck = colorKey(color); let hit = /[\[(（]/.test(String(color)) ? c.filter(x => normName(x.name) === col) : [], typo = false;
+      if (!hit.length) hit = c.filter(x => (ck ? colorKey(x.name) === ck : normName(x.name) === col));   // 꼬리말만 다른 같은 색이 둘이면 헷갈리는 것 (many)
+      if (!hit.length && ck) { hit = c.filter(x => oneOff(ck, colorKey(x.name))); typo = hit.length > 0; }
+      if (hit.length === 1) return typo ? { item: hit[0], typo: true } : { item: hit[0] };
+      if (hit.length > 1 && line === 'CPC') { const sr = (String(color + ' ' + div).match(/CLASSIC|클래식|NEON|네온|PASTEL|파스텔/i) || [''])[0].toUpperCase(); const pre = { CLASSIC: 'CPBCL', '클래식': 'CPBCL', NEON: 'CPBNO', '네온': 'CPBNO', PASTEL: 'CPBPS', '파스텔': 'CPBPS' }[sr]; const s = pre ? hit.filter(x => String(x.code).toUpperCase().startsWith(pre)) : []; if (s.length === 1) return typo ? { item: s[0], typo: true } : { item: s[0] }; }   // 클릭펜슬은 같은 색이 클래식 · 네온 · 파스텔에 — 색 칸에 적으면 구분
+      if (hit.length > 1) { const br = line === 'REG' && stg === 'WIP01' ? hit.filter(x => /^BR/i.test(String(x.code))) : []; if (typo && new Set(hit.map(x => colorKey(x.name))).size > 1) return { why: 'many', cands: hit.map(x => x.code) }; return br.length === 1 ? (typo ? { item: br[0], typo: true } : { item: br[0] }) : { why: 'many', cands: hit.map(x => x.code) }; }
       return { why: 'none' };
     }
     const pn = normName(part); const w = LINE_WORD[line];
+    const bare = w ? c.filter(x => { const n = normName(x.name); return n === w + pn || n === pn + w; }) : []; if (bare.length === 1) return { item: bare[0] };   // 22차: BARREL PENCIL (색 없는 연필대) — Graphite Pencil - Barrel 과 헷갈리지 않게
     const named = w ? c.filter(x => toks(x.name).includes(w) && normName(x.name).includes(pn)) : []; if (named.length === 1) return { item: named[0] };
     const own = c.filter(x => normName(x.name) === pn); if (own.length === 1) return { item: own[0] };
     if (c.length === 1) return { item: c[0] };

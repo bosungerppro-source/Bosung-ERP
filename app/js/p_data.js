@@ -78,19 +78,25 @@
             !j.date ? h('div', { class: 'help', style: { color: '#B3261E' } }, L('현장 실사 기준일을 넣으세요', 'Hãy nhập ngày kiểm kê')) : (fd && fd !== j.date ? h('div', { class: 'help', style: { color: '#C77700' } }, L('⚠ 파일명 날짜(' + fd + ')와 다름 ', '⚠ Khác ngày trong tên file (' + fd + ') '), h('button', { class: 'btn sm', onclick: () => setFloorDate(fd) }, L('파일명 날짜 적용', 'Dùng ngày tên file'))) : null)];
         }
         if (j.table === 'prod_log' && (j.needDate || (ds.length && ds[0] === ds[ds.length - 1]))) {
-          const setDate = (d) => { j.rows.forEach(r => { r.date = d; }); if (j.needDate) { j.needDate = false; j.include = true; j.note = ''; } show(); };
+          const setDate = (d) => { j.rows.forEach(r => { r.date = d; }); if (/^foreman-/.test(j.id)) { if (j.date) j.label = String(j.label).split(j.date).join(d); j.date = d; } if (j.needDate) { j.needDate = false; j.include = true; j.note = String(j.note || '').replace(/[^·]*(날짜를 넣으면 반영할 수 있습니다|hãy nhập ngày( để áp dụng)?)\.?( · )?/, '').replace(/ · $/, ''); } show(); };   // 날짜 안내만 지우고 다른 알림은 남긴다
           const di = h('input', { class: 'inp', type: 'date', max: today, value: ds[0] || '', onchange: (e) => { if (e.target.value) setDate(e.target.value); } });   // 1.13.20: 오늘까지만
           dateCell = [di, fd && fd !== ds[0] ? h('div', { class: 'help', style: { color: '#C77700' } }, L('⚠ 파일명 날짜(' + fd + ')와 다름 ', '⚠ Khác ngày trong tên file (' + fd + ') '), h('button', { class: 'btn sm', onclick: () => setDate(fd) }, L('파일명 날짜 적용', 'Dùng ngày tên file'))) : null];
         }
         // 같은 날짜 · 공정의 누적 시트(Ho_so) 행이 있으면: 기본은 일보를 건너뛰고, 고르면 일보로 바꾼다
-        if (j.table === 'prod_log' && j.rows.length && j.rows.every(r => r.source === 'daily-report' || r.source === 'template')) {
+        if (j.table === 'prod_log' && j.rows.length && j.rows.every(XL.isDaily)) {
           j.overlap = XL.overlapOf(j.rows);
-          if (j.overlap) extra.push(h('select', { class: 'inp', title: L('누적 시트와 같은 날짜', 'Trùng ngày với sổ tổng hợp'), onchange: (e) => { j.overlapMode = e.target.value; } },
+          if (j.overlap && !j.rows.some(r => r.source === 'foreman')) extra.push(h('select', { class: 'inp', title: L('누적 시트와 같은 날짜', 'Trùng ngày với sổ tổng hợp'), onchange: (e) => { j.overlapMode = e.target.value; } },
             [['skip', L('누적 시트에 있는 날짜는 건너뜀', 'Bỏ qua ngày đã có trong sổ tổng hợp')], ['replace', L('일보로 바꾸기 (그날 누적 시트 행 삭제)', 'Thay bằng báo cáo ngày (xóa dòng sổ tổng hợp)')]].map(o => h('option', { value: o[0], selected: (j.overlapMode || 'skip') === o[0] }, o[1]))));
         }
+        // 22차: 반장 일보가 있는 날은 누적 이력으로 덮지 않음 — 몇 줄인지 미리 알림
+        let fmSkip = 0; if (j.table === 'prod_log' && !j.rows.every(XL.isDaily)) { const fd = XL.foremanDays(); if (fd.size) fmSkip = j.rows.filter(r => fd.has(XL.dayProc(r))).length; }
+        const fm = j.table === 'prod_log' && j.rows.some(r => r.source === 'foreman'); let fmPrev = null; if (fm) { const p = XL.foremanPrev(j.rows); const q = j.rows.reduce((a, r) => a + (+r.ok_qty || 0), 0); if (p.n && (p.n !== j.rows.length || p.qty !== q)) fmPrev = L('⚠ 이 날의 반장 일보가 이미 있습니다: ' + p.n + '줄 ' + F.n(p.qty) + ' → ' + j.rows.length + '줄 ' + F.n(q) + ' 로 바뀝니다. 다른 날 파일이면 날짜를 고치세요', '⚠ Ngày này đã có báo cáo tổ trưởng: ' + p.n + ' dòng ' + F.n(p.qty) + ' → sẽ thay bằng ' + j.rows.length + ' dòng ' + F.n(q) + '. Nếu là file của ngày khác, hãy sửa ngày'); }
         return h('tr', h('td', cb), h('td', h('div', { class: 'strong' }, j.sheet), h('small', { class: 'muted' }, j.file || '')),
           h('td', { style: { whiteSpace: 'normal', maxWidth: '460px' } }, j.table ? [ERP.chip('info', j.label || ERP.tableLabel(j.table)), j.proc ? ' ' + ERP.procName(j.proc) : '', j.note ? h('div', { class: 'help' }, j.note) : null,
-            j.overlap ? h('div', { class: 'help', style: { color: '#C77700' } }, L('⚠ 누적 시트(수주·생산 관리 파일)에 같은 날짜 · 공정 기록이 있습니다: ' + j.overlap + '행', '⚠ Sổ tổng hợp đã có cùng ngày · công đoạn: ' + j.overlap + ' dòng')) : null, prevBox(pv)]
+            fmSkip ? h('div', { class: 'help' }, L('반장 일보가 있는 날 ' + fmSkip + '줄은 덮지 않고 건너뜁니다', 'Bỏ qua ' + fmSkip + ' dòng vì ngày đó đã có báo cáo tổ trưởng')) : null,
+            fmPrev ? h('div', { class: 'help', style: { color: '#C77700' } }, fmPrev) : null,
+            fm && j.overlap ? h('div', { class: 'help' }, L('그날의 생산관리 파일 줄을 이 일보로 바꿉니다', 'Thay các dòng của sổ tổng hợp trong ngày bằng báo cáo này')) : null,
+            j.overlap && !fm ? h('div', { class: 'help', style: { color: '#C77700' } }, L('⚠ 누적 시트(수주·생산 관리 파일)에 같은 날짜 · 공정 기록이 있습니다: ' + j.overlap + '행', '⚠ Sổ tổng hợp đã có cùng ngày · công đoạn: ' + j.overlap + ' dòng')) : null, prevBox(pv)]
             : (j.error ? ERP.chip('bad', j.error) : j.skip ? [ERP.chip('neutral', j.label), h('div', { class: 'help' }, j.skip)] : ERP.chip('neutral', L('인식 불가 (건너뜀)', 'Không nhận dạng (bỏ qua)')))),   // 1.13.16: 올리지 않는 까닭 (핫포일 스탬핑 일보)
           h('td', { class: 'num' }, F.n(j.rows.length)), h('td', dateCell), h('td', sel), h('td', extra));
       });
@@ -103,7 +109,11 @@
       sum();
     }
     async function apply() {
-      const sel = st.jobs.filter(j => j.include && j.table && j.rows.length); if (!sel.length) { ERP.toast(L('반영할 항목이 없습니다', 'Chưa chọn mục nào'), 'warn'); return; }
+      const sel = XL.joinAsm(st.jobs.filter(j => j.include && j.table && j.rows.length));   // 22차: 날짜를 고쳐 같은 날이 된 주간 · 야간 조립 시트는 함께
+      if (!sel.length) { ERP.toast(L('반영할 항목이 없습니다', 'Chưa chọn mục nào'), 'warn'); return; }
+      const noDate = sel.filter(j => j.rows.some(r => r.source === 'foreman' && !r.date)); if (noDate.length) { ERP.toast(L('생산일자를 넣으세요: ', 'Hãy nhập ngày sản xuất: ') + noDate.map(j => j.file || j.sheet).join(', '), 'warn'); return; }
+      const clash = XL.foremanClash(sel);   // 22차: 날짜를 잘못 적은 파일 (예: 17일 파일에 18일) 이 다른 날 일보를 지우지 않게
+      if (clash.length) { ERP.toast(L('두 파일의 날짜 · 공정이 같습니다 — 한 파일의 날짜를 고치세요: ', 'Hai file trùng ngày · công đoạn — hãy sửa ngày của một file: ') + clash.map(c => c[0] + ' ' + c[1] + ' (' + c[2] + ' · ' + c[3] + ')').join(', '), 'warn'); return; }
       // 1.13.20: 오늘 뒤 날짜의 생산 일보는 반영하지 않는다 (11-03: 10-29 권취 일보가 손으로 고른 11-27 로 들어감)
       const fut = sel.filter(j => j.table === 'prod_log' && j.rows.some(r => r.date && String(r.date) > F.today()));
       if (fut.length) { ERP.toast(L('생산일자가 오늘 뒤입니다 — 날짜를 고치세요: ', 'Ngày sản xuất sau hôm nay — hãy sửa ngày: ') + fut.map(j => j.sheet + ' (' + j.rows.map(r => r.date).filter(Boolean).sort().pop() + ')').join(', '), 'warn'); return; }

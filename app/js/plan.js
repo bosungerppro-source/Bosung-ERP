@@ -104,7 +104,7 @@
   }
 
   // ---------------------------------------------------------------- 생산 일보 → 하루 능력
-  const LOG_KEY = (r) => [r.date, r.process, r.shift || 'D', str(r.machine_no), str(r.machine), str(r.code), str(r.division), r.ok_qty, r.ok_ea, r.ng_qty, str(r.po_no), str(r.source)].join('|');
+  const LOG_KEY = (r) => [r.date, r.process, r.shift || 'D', str(r.machine_no), str(r.machine), str(r.code), str(r.division), r.ok_qty, r.ok_ea, r.ng_qty, str(r.po_no), str(r.source), r.source === 'foreman' ? r._id : ''].join('|');   // 22차: 반장 일보는 같은 줄 두 개 (주간 · 야간) 도 진짜 생산 — 다시 올리면 바뀌므로 두 배가 되지 않음
   /** 생산 일보 1줄의 pcs (포장은 pcs 칸만 — 세트를 pcs 로 세지 않음, 1.12.3) */
   P.qPcs = (r) => num(r.ok_ea) || (r.process === 'PCK' ? 0 : num(r.ok_qty));
   /** 하루 능력을 잴 일보 줄: 오늘까지 · 5 공정. 똑같은 줄은 한 번만, 같은 날 · 공정에 누적 이력 (history) 이 있으면 그날 일보 · ERP 양식 줄은 뺀다 (엑셀 업로드 규칙과 같음) */
