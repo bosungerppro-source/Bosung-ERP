@@ -57,6 +57,7 @@ function mergeMeta(base, local, remote) {
     if (ls === rs) v = l;
     else if (ls === b) v = r;                            // 다른 PC 가 바꿈 · 지움
     else if (rs === b) v = l;                            // 이 PC 가 바꿈 · 지움
+    else if (k === 'adminLock' && r !== undefined) { v = r; conflicts++; }   // 1.18.0: 관리자 비밀번호는 먼저 공유된 것 (직원 PC 가 나중에 정해도 사장님 것이 남음)
     else { v = l === undefined ? r : l; conflicts++; }   // 둘 다 바꿈 → 이 PC (이 PC 가 지웠고 다른 PC 가 고쳤으면 고친 값)
     if (v !== undefined) out[k] = v;
   });
@@ -458,7 +459,12 @@ function create(o) {
     const names = Object.keys(ct).filter(n => n !== META);
     return { ok: true, ver: Number(p.ver), sheet: p.sheet || '', cid: info.cid, empty: !Object.keys(ct).length, tables: names.length,
       rows: names.reduce((a, n) => a + (Number(ct[n].n) || 0), 0), at: Object.keys(ct).map(n => ct[n].at || '').sort().pop() || null,
-      resume: !!(st.cid && st.cid === info.cid && Object.keys(st.t).length), on: st.on, local: localSummary() };
+      resume: !!(st.cid && st.cid === info.cid && Object.keys(st.t).length), on: st.on, local: localSummary(), admin: await needAdmin(cfg, ct) };
+  }
+  /** 1.18.0: 관리자 잠금 (구글 쪽 설정 또는 이 PC 의 adminLock) 이 있고 이 PC 가 관리자 PC 가 아니면 true → 덮어쓰기 못 함 */
+  async function needAdmin(cfg, ct) {
+    const ok = o.adminOk || (() => true); if (!ok(store.readMeta().adminLock)) return true;
+    const r = ct[META] ? (await fetchTables(cfg, [META], ct))[META] : null; return !!r && !ok(r.obj.adminLock);
   }
   /** 합치기 미리 보기: 표마다 더할 행 수 */
   async function preview(url, token, nat) {
@@ -482,6 +488,7 @@ function create(o) {
       if (mode === 'resume' && !(st.cid && st.cid === info.cid && Object.keys(st.t).length)) throw fail('NO_RESUME');
       if (mode === 'upload' && !empty) throw fail('NOT_EMPTY');
       if ((mode === 'replace' || mode === 'merge') && empty) throw fail('EMPTY');
+      if (mode === 'overwrite' && await needAdmin(cfg, ct)) throw fail('ADMIN');
       clearTimeout(timer); clearTimeout(pokeT);
       saveUrl(cfg); seen.got = 0;
       const res = { mode, tables: 0, rows: 0, added: 0, backup: null };

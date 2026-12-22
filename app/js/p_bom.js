@@ -286,7 +286,7 @@
       }
       drawM();
       ERP.modal({ title: parentCode ? L('구성 편집 · ', 'Sửa cấu thành · ') + parentCode : L('새 조합(구성) 만들기', 'Tạo cấu thành mới'), width: '860px', body,
-        buttons: [{ label: L('취소', 'Hủy') }].concat(parentCode ? [{ label: L('구성 삭제', 'Xóa cấu thành'), kind: 'danger', onClick: async () => { DB.remove('bom_lines', existing.map(x => x._id)); ERP.render(); } }] : []).concat([{ label: L('저장', 'Lưu'), kind: 'primary', onClick: () => {
+        buttons: [{ label: L('취소', 'Hủy') }].concat(parentCode ? [{ label: L('구성 삭제', 'Xóa cấu thành'), kind: 'danger', onClick: async () => { if ((linesByParent().get(parentCode) || []).length > ERP.LOCK_ROWS && !ERP.needAdmin()) return false; DB.remove('bom_lines', existing.map(x => x._id)); ERP.render(); } }] : []).concat([{ label: L('저장', 'Lưu'), kind: 'primary', onClick: () => {
           const kids = m.kids.filter(k => k.child && k.qty); if (!m.code || !kids.length) { ERP.toast(L('결과 품목과 구성품을 입력하세요', 'Nhập thành phẩm và thành phần'), 'warn'); return false; }
           if (kids.some(k => k.child === m.code)) { ERP.toast(L('자기 자신을 구성품으로 쓸 수 없습니다', 'Không dùng chính nó làm thành phần'), 'warn'); return false; }
           DB.remove('bom_lines', (linesByParent().get(m.code) || []).map(x => x._id));   // 이 품목의 기존 구성(자동 포함)을 바꾼다

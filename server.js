@@ -134,7 +134,27 @@ const googleUrlOk = (url, re) => { try { const u = new URL(url); return re ? re.
 /** 1.13.3: 구글 웹 앱 주소 · 비밀 키는 ERP 가 실행 중인 PC 에서만 바꾸고, 키는 사내망의 다른 PC 브라우저에 보내지 않는다 (AI 키와 같음).
     다른 PC 브라우저의 구글 요청(gproxy)은 서버가 키를 넣어, 연결된 웹 앱 주소로만 보낸다 */
 const OWNER_META = ['gUrl', 'gToken'], SECRET_META = ['gToken'];
-const metaFor = (m, loop) => { if (loop) return m; const o = Object.assign({}, m); SECRET_META.forEach(k => { delete o[k]; }); return o; };
+const metaFor = (m, loop) => { const o = Object.assign({}, m); delete o.adminLock; if (!loop) SECRET_META.forEach(k => { delete o[k]; }); return o; };
+/** 1.18.0 관리자 잠금: 설정 adminLock {salt, hash} 은 PC 끼리 공유되고, 이 PC 가 관리자인지는 <data>/admin.json (비밀번호를 넣은 PC 에만) — hash 가 같아야 관리자.
+    사내망의 다른 PC 브라우저는 언제나 잠김. adminLock 은 화면에 보내지 않고 /api/admin 으로만 바꾼다 */
+function createAdmin(dataDir, store) {
+  const file = path.join(dataDir, 'admin.json'); let fails = 0, until = 0;
+  const lockOf = (m) => { const a = m && m.adminLock; return a && typeof a.salt === 'string' && typeof a.hash === 'string' && a.hash ? a : null; };
+  const mine = () => { try { return String(JSON.parse(fs.readFileSync(file, 'utf8')).hash || ''); } catch (e) { return ''; } };
+  const hashPw = (pw, salt) => crypto.scryptSync(String(pw), Buffer.from(salt, 'hex'), 32).toString('hex');
+  const keep = (hash) => { const tmp = file + '.tmp'; fs.writeFileSync(tmp, JSON.stringify({ hash, at: new Date().toISOString() })); fs.renameSync(tmp, file); };
+  const okFor = (lock) => !lockOf({ adminLock: lock }) || mine() === lock.hash;
+  const cur = () => lockOf(store.readMeta());
+  const locked = (loop) => { const a = cur(); return !!a && !(loop && mine() === a.hash); };
+  const put = (lock) => { const m = store.readMeta(); if (lock) m.adminLock = lock; else delete m.adminLock; store.writeMeta(m); };
+  return { okFor, locked, status: (loop) => ({ set: !!cur(), locked: locked(loop), local: loop }),
+    set(pw) { if (String(pw || '').length < 6) return 'SHORT'; const salt = crypto.randomBytes(16).toString('hex'), hash = hashPw(pw, salt); keep(hash); put({ salt, hash, at: new Date().toISOString() }); return ''; },
+    unlock(pw) { const a = cur(); if (!a) return 'NO_LOCK'; const now = Date.now(); if (until > now) return { wait: Math.ceil((until - now) / 1000) };
+      let good = false; try { good = crypto.timingSafeEqual(Buffer.from(hashPw(pw, a.salt), 'hex'), Buffer.from(a.hash, 'hex')); } catch (e) { good = false; }
+      if (!good) { if (++fails >= 5) { fails = 0; until = now + 60000; } return 'BAD_PW'; }
+      fails = 0; keep(a.hash); return ''; },
+    lock() { try { fs.unlinkSync(file); } catch (e) { /* 없음 */ } }, clear() { put(null); try { fs.unlinkSync(file); } catch (e) { /* 없음 */ } } };
+}
 /** 화면에 그대로 보이는 서버 오류 글 = 한국어 / 베트남어 (화면 글자 규칙과 같음, 1.13.4) */
 const ONLY_HERE = 'ERP 가 실행 중인 PC 에서만 됩니다 / Chỉ làm được trên máy đang chạy ERP.';
 
@@ -327,14 +347,14 @@ function start(opts) {
   // 이 PC 이름 · IP 말고 다른 이름으로 들어와야 하면 (회사 DNS 이름 등): ERP_ALLOW_HOSTS=erp.bosung.local,erp2
   const extraHosts = String(opts.allowHosts || process.env.ERP_ALLOW_HOSTS || '').split(',').map(x => x.trim().toLowerCase()).filter(Boolean);
   const store = createStore(dataDir);
-  const auth = createAuth(dataDir);
+  const auth = createAuth(dataDir), admin = createAdmin(dataDir, store);
   const backup = createBackup(dataDir, store, opts.googleHosts, doFetch);
   const pcName = opts.pcName || os.hostname();   // 이 PC 이름 (구글 공유 · 작업지시서 자동 반영을 맡은 PC)
   const wo = createWatch(dataDir, opts);   // 21차: 작업지시서 자동 반영
   const up = opts.update || null;   // 15차: electron/updater.js (설치형에서만)
   // 18차: 여러 PC 자료 공유 (구글 드라이브). 켜져 있으면 30초마다 · 이 PC 에서 저장한 뒤 3초에 구글과 맞춘다
   const layouts = loadLayouts(appDir);   // 구글 시트 탭 이름 · 머리글 (1.13.2)
-  const cloud = cloudsync.create({ dataDir, store, fetch: doFetch, urlOk: (u) => googleUrlOk(u, opts.googleHosts), codeFile: path.join(__dirname, 'google', 'Code.gs'),
+  const cloud = cloudsync.create({ dataDir, store, adminOk: admin.okFor, fetch: doFetch, urlOk: (u) => googleUrlOk(u, opts.googleHosts), codeFile: path.join(__dirname, 'google', 'Code.gs'),
     every: opts.cloudEvery, poke: opts.cloudPoke, log: opts.cloudLog, layout: (n) => layouts[n] || null, pc: pcName,
     sheet: opts.cloudSheet, sheetLag: opts.cloudSheetLag, sheetRetry: opts.cloudSheetRetry });
 
@@ -371,7 +391,7 @@ function start(opts) {
     const send = (code, obj, hdr) => { res.writeHead(code, Object.assign({ 'Content-Type': 'application/json; charset=utf-8' }, hdr || {})); res.end(JSON.stringify(obj)); };
     const loop = isLoop(req); const token = cookieOf(req, 'erp_s'); const authed = loop || auth.valid(token);
     // ---- 로그인 (사내망 PIN) ----
-    if (p === '/api/ping') return send(200, { ok: true, mode: 'server', version: 2, auth: authed, hasPin: auth.hasPin(), loopback: loop });
+    if (p === '/api/ping') return send(200, { ok: true, mode: 'server', version: 2, auth: authed, hasPin: auth.hasPin(), loopback: loop, locked: admin.locked(loop) });
     if (p === '/api/login' && req.method === 'POST') {
       const b = JSON.parse(await readBody(req, 1e4) || '{}'); const r = auth.login(req.socket.remoteAddress, String(b.pin || ''));
       if (r.token) return send(200, { ok: true }, { 'Set-Cookie': 'erp_s=' + r.token + '; HttpOnly; SameSite=Strict; Path=/; Max-Age=604800' });
@@ -382,17 +402,17 @@ function start(opts) {
 
     if (p === '/api/info') return send(200, { dataDir: store.dir, port, host, lan: lanAddresses(port), lanOn: host !== '127.0.0.1' && host !== 'localhost', platform: process.platform, hasPin: auth.hasPin(), loopback: loop });
     if (p === '/api/db' && req.method === 'GET') { const all = store.readAll(); all.meta = metaFor(all.meta, loop); return send(200, all); }
-    if (p === '/api/versions' && req.method === 'GET') return send(200, Object.assign(store.versions(), { cloud: cloud.brief() }));
+    if (p === '/api/versions' && req.method === 'GET') return send(200, Object.assign(store.versions(), { cloud: cloud.brief(), locked: admin.locked(loop) }));
     if (p === '/api/meta' && req.method === 'GET') return send(200, { meta: metaFor(store.readMeta(), loop), ver: store.versions().meta });
     // 설정: 바뀐 항목만 합친다 (다른 PC 가 바꾼 다른 항목은 그대로). 구글 주소 · 키는 ERP 가 실행 중인 PC 에서만 (1.13.3)
     if (p === '/api/meta' && req.method === 'PATCH') {
-      const b = JSON.parse(await readBody(req, 5e6)); const m = store.readMeta(); const mine = (k) => loop || !OWNER_META.includes(k);
+      const b = JSON.parse(await readBody(req, 5e6)); const m = store.readMeta(); const own = loop && !admin.locked(loop), mine = (k) => k !== 'adminLock' && (own || !OWNER_META.includes(k));
       Object.keys(b.set || {}).forEach(k => { if (mine(k)) m[k] = b.set[k]; }); (b.del || []).forEach(k => { if (mine(k)) delete m[k]; });
       const ver = store.writeMeta(m); cloud.poke(); return send(200, { ok: true, ver, meta: metaFor(m, loop) });
     }
     if (p === '/api/meta' && req.method === 'PUT') {   // 옛 화면(1.3.0 이전)용: 설정 전체
       const m = JSON.parse(await readBody(req, 5e6));
-      if (!loop) { const cur = store.readMeta(); OWNER_META.forEach(k => { if (cur[k] === undefined) delete m[k]; else m[k] = cur[k]; }); }
+      { const cur = store.readMeta(); (loop && !admin.locked(loop) ? ['adminLock'] : OWNER_META.concat('adminLock')).forEach(k => { if (cur[k] === undefined) delete m[k]; else m[k] = cur[k]; }); }
       const ver = store.writeMeta(m); cloud.poke(); return send(200, { ok: true, ver });
     }
     let m = p.match(/^\/api\/t\/([A-Za-z0-9_]+)$/);
@@ -421,6 +441,17 @@ function start(opts) {
     }
     if (p === '/api/backup/run' && req.method === 'POST') return send(200, await backup.run());
     // ---- 18차: 여러 PC 자료 공유 (구글 드라이브). 상태 · 지금 맞추기는 누구나, 연결 확인 · 연결 · 끄기 · 코드는 ERP 가 실행 중인 PC 에서만 ----
+    // ---- 관리자 잠금 (1.18.0) ----
+    if (p === '/api/admin' && req.method === 'GET') return send(200, admin.status(loop));
+    if (p.startsWith('/api/admin/') && req.method === 'POST') {
+      if (!loop) return send(403, { error: ONLY_HERE });
+      const b = JSON.parse(await readBody(req, 1e4) || '{}'), what = p.slice(11); let r = '';
+      if (what !== 'unlock' && admin.locked(loop)) return send(403, { error: 'ADMIN' });
+      if (what === 'set') r = admin.set(b.pw); else if (what === 'unlock') r = admin.unlock(b.pw); else if (what === 'lock') admin.lock(); else if (what === 'clear') admin.clear(); else return send(404, { error: 'unknown api' });
+      if (r && r.wait) return send(429, { error: 'WAIT', wait: r.wait });
+      if (r) return send(400, { error: r });
+      cloud.poke(); return send(200, admin.status(loop));
+    }
     if (p === '/api/cloud' && req.method === 'GET') return send(200, Object.assign(cloud.status(), { local: loop }));
     if (p === '/api/cloud/sync' && req.method === 'POST') return send(200, Object.assign(await cloud.syncNow(), { local: loop }));
     if (p === '/api/cloud/sheet' && req.method === 'POST') {   // 1.13.2: 구글 시트 다시 쓰기 (모든 표)
@@ -434,6 +465,7 @@ function start(opts) {
         if (p === '/api/cloud/check') return send(200, await cloud.check(b.url, b.token));
         if (p === '/api/cloud/preview') return send(200, await cloud.preview(b.url, b.token, b.nat));
         if (p === '/api/cloud/connect') return send(200, await cloud.connect(b));
+        if ((p === '/api/cloud/off' || p === '/api/cloud/code') && admin.locked(loop)) return send(403, { code: 'ADMIN', error: 'ADMIN' });
         if (p === '/api/cloud/off') return send(200, await cloud.off());
         if (p === '/api/cloud/code') return send(200, { ok: true, code: cloud.code(b.token) });
       } catch (e) { return send(e.code ? 400 : 500, { code: e.code || 'ERR', error: e.detail || e.message }); }

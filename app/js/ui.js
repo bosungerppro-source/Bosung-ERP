@@ -99,7 +99,7 @@
           h('option', { value: '' }, f.label + ': ' + L('전체', 'Tất cả')), f.options().map(o => h('option', { value: o.v, selected: st.f[f.id] === String(o.v) }, o.label)))),
         opt.toolbar ? opt.toolbar(st, render) : null,
         h('span', { class: 'sp' }),
-        st.sel.size ? h('button', { class: 'btn danger sm', onclick: async () => { if (await ERP.confirm(L(st.sel.size + '개 행을 삭제할까요?', 'Xóa ' + st.sel.size + ' dòng?'), L('삭제', 'Xóa'), true)) { DB.remove(table, Array.from(st.sel)); st.sel.clear(); render(); } } }, L('선택 삭제 (' + st.sel.size + ')', 'Xóa đã chọn (' + st.sel.size + ')')) : null,
+        st.sel.size ? h('button', { class: 'btn danger sm', onclick: async () => { if (st.sel.size > ERP.LOCK_ROWS && ERP.locked()) { ERP.toast(L('한 번에 ' + ERP.LOCK_ROWS + '줄까지만 지울 수 있습니다 — ', 'Mỗi lần chỉ xóa được ' + ERP.LOCK_ROWS + ' dòng — ') + ERP.lockText(), 'warn'); return; } if (await ERP.confirm(L(st.sel.size + '개 행을 삭제할까요?', 'Xóa ' + st.sel.size + ' dòng?'), L('삭제', 'Xóa'), true)) { DB.remove(table, Array.from(st.sel)); st.sel.clear(); render(); } } }, L('선택 삭제 (' + st.sel.size + ')', 'Xóa đã chọn (' + st.sel.size + ')')) : null,
         opt.export !== false ? h('button', { class: 'btn sm', onclick: () => ERP.xl.exportRows(table, rows, cols) }, L('엑셀 내보내기', 'Xuất Excel')) : null,
         opt.canAdd !== false ? h('button', { class: 'btn primary', onclick: () => ERP.form(table, null, { defaults: opt.defaults ? opt.defaults() : {}, onSaved: render, beforeSave: opt.beforeSave }) }, '+ ' + L('추가', 'Thêm')) : null);
 

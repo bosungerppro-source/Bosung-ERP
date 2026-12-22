@@ -38,6 +38,7 @@
       NO_RESUME: L('다시 켤 수 있는 공유가 없습니다 — [연결 확인] 을 다시 누르세요', 'Không có kết nối cũ để bật lại — bấm [Kiểm tra kết nối] lại'),
       BUSY: L('다른 PC 가 같은 표를 동시에 올리는 중입니다 — 잠시 뒤 다시 합니다', 'Máy khác đang tải lên cùng lúc — sẽ thử lại sau'),
       LOCAL: L('이 PC 의 표 파일을 읽지 못해 공유를 멈췄습니다 (' + (detail || '') + ') — 데이터 폴더의 backup 에 있는 복사본으로 되돌리세요', 'Không đọc được tệp bảng trên máy này (' + (detail || '') + ') — hãy khôi phục từ bản sao trong thư mục backup'),
+      ADMIN: ERP.lockText(),
       GAS: L('구글 Apps Script 오류: ', 'Lỗi Apps Script: ') + (detail || ''),
     }[code];
     return m || (detail ? String(detail) : String(code || L('오류', 'Lỗi')));
@@ -176,7 +177,7 @@
             if (!(await ERP.confirm(L('이 PC 의 자료를 구글 드라이브의 자료로 바꿉니다.\n바꾸기 전 이 PC 자료는 데이터 폴더의 cloud_backup 에 복사해 둡니다. 계속할까요?', 'Dữ liệu máy này sẽ được thay bằng dữ liệu trên Google Drive.\nDữ liệu cũ được sao chép vào cloud_backup trước. Tiếp tục?')))) return;
             await connect(cfg, 'replace'); }),
           btn('', L('이 PC 에만 있는 자료도 더하기…', 'Gộp thêm dữ liệu chỉ có ở máy này…'), () => mergeDialog(cfg))),
-        h('div', { class: 'toolbar' }, btn('sm danger', L('이 PC 자료로 구글 자료 덮어쓰기…', 'Ghi đè dữ liệu Google bằng máy này…'), async () => {
+        c.admin ? null : h('div', { class: 'toolbar' }, btn('sm danger', L('이 PC 자료로 구글 자료 덮어쓰기…', 'Ghi đè dữ liệu Google bằng máy này…'), async () => {
           if (!(await ERP.confirm(L('구글 드라이브의 자료를 이 PC 의 자료로 바꿉니다.\n다른 PC 들도 다음에 맞출 때 이 PC 의 자료로 바뀝니다 (그 PC 에서 아직 보내지 않은 입력만 그 PC 에 남습니다).\n정말 덮어쓸까요?',
             'Dữ liệu trên Google Drive sẽ được thay bằng dữ liệu máy này.\nCác máy khác cũng sẽ đổi theo ở lần đồng bộ tới.\nGhi đè thật chứ?'), L('덮어쓰기', 'Ghi đè'), true))) return;
           await connect(cfg, 'overwrite'); })));
@@ -281,7 +282,7 @@
           const r = await api('/api/cloud/sheet', {}); ERP.toast(L('구글 시트를 ERP 자료로 다시 쓰는 중입니다 (표가 많으면 몇 분)', 'Đang ghi lại Google Sheet bằng dữ liệu ERP (có thể vài phút)'), 'ok'); fill(r); })));
     }
     function onView(s) {
-      const own = !!s.local;
+      const own = !!s.local && !ERP.locked();   // 1.18.0: 잠긴 PC (직원용) 는 연결 코드 · 공유 끄기를 못 함
       const tone = s.code ? 'bad' : s.busy ? 'info' : 'ok';
       const chip = s.code ? L('오류', 'Lỗi') : s.busy ? L('주고받는 중…', 'Đang đồng bộ…') : L('켜짐', 'Đang bật');
       ERP.put(box,
@@ -307,11 +308,11 @@
             await api('/api/cloud/off', {}); ERP.toast(L('공유를 껐습니다', 'Đã tắt dùng chung'), 'ok'); load(); }) : null),
         h('p', { class: 'help' }, L('이 PC 에서 저장한 자료는 몇 초 안에 구글 드라이브로 가고, 30초마다 다른 PC 의 변경을 받아 옵니다 (보통 1분 안에 다른 PC 화면에 보임). 다른 PC 의 ERP 가 꺼져 있어도 구글 드라이브에 있는 자료를 받습니다. ERP 를 끌 때 아직 보내지 못한 것이 있으면 보내고 닫습니다. 자료는 이 구글 계정 드라이브의 "ColorPencil ERP Data" 폴더에 있습니다.',
           'Dữ liệu lưu ở máy này được gửi lên Google Drive sau vài giây; cứ 30 giây nhận thay đổi từ máy khác (thường dưới 1 phút). Máy khác tắt ERP vẫn nhận được từ Google Drive. Khi tắt ERP, phần chưa gửi sẽ được gửi trước. Dữ liệu nằm trong thư mục "ColorPencil ERP Data" trên Drive.')),
-        own ? null : h('p', { class: 'help' }, L('연결 · 끄기는 ERP 가 실행 중인 PC 에서 합니다.', 'Kết nối · tắt trên máy đang chạy ERP.')),
+        own ? null : s.local ? h('p', { class: 'help' }, L('연결 코드 · 공유 끄기: ', 'Mã kết nối · tắt dùng chung: ') + ERP.lockText()) : h('p', { class: 'help' }, L('연결 · 끄기는 ERP 가 실행 중인 PC 에서 합니다.', 'Kết nối · tắt trên máy đang chạy ERP.')),
         h('p', { class: 'help' }, L('휴대폰으로 보기: 설정 → 휴대폰으로 보기에서 비밀번호를 정하면, 같은 웹 앱 주소를 휴대폰에서 엽니다. ', 'Xem trên điện thoại: đặt mật khẩu ở Cài đặt → Xem trên điện thoại rồi mở cùng URL trên điện thoại. '),
           h('a', { href: '#/settings' }, L('설정으로', 'Sang Cài đặt'))),
         logBox(s));
-      if (s.code === 'CID' && own) ERP.put(box, h('div', { class: 'cloud-again' }, h('h4', L('다시 연결', 'Kết nối lại')), setupParts()));
+      if (s.code === 'CID' && s.local) ERP.put(box, h('div', { class: 'cloud-again' }, h('h4', L('다시 연결', 'Kết nối lại')), setupParts()));
     }
     function setupView(s) {
       const own = !!s.local;

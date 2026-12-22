@@ -58,7 +58,7 @@
         const r = await fetch('/api/ping', { cache: 'no-store' });
         if (r.ok) { ping = await r.json(); if (ping.ok) DB.mode = 'server'; }
       } catch (e) { DB.mode = 'local'; }
-      DB.ping = ping;
+      DB.ping = ping; DB.locked = !!(ping && ping.locked);
       let tables = {}, meta = {};
       if (DB.mode === 'server') {
         if (ping.auth === false) await DB.login(ping);   // 사내망의 다른 PC: 맞는 PIN 을 넣을 때까지 기다린다
@@ -112,7 +112,9 @@
       return sent;
     },
 
+    _admin() { if (DB.mode === 'server' && DB.locked) throw new Error(ERP.lockText()); },
     async loadSeed(initial) {
+      if (!initial) DB._admin();
       let seed = window.ERP_SEED || null;
       if (!seed) {
         try { const r = await fetch('seed/seed.json'); if (r.ok) seed = await r.json(); } catch (e) { /* ignore */ }
@@ -351,6 +353,7 @@
       await DB.saveMeta();
     },
     async wipe() {
+      DB._admin();
       Object.keys(ERP.TABLES).forEach(n => { DB.t[n] = []; DB.ver[n]++; });
       // keep the "seeded" mark (otherwise the sample data is loaded again on the next start) and the assistant profile (ai* settings)
       const keep = { seeded: DB.meta.seeded || new Date().toISOString(), v6: DB.meta.v6 || new Date().toISOString() }; Object.keys(DB.meta).forEach(k => { if (/^ai[A-Z]/.test(k)) keep[k] = DB.meta[k]; });
@@ -374,7 +377,7 @@
         const r = await fetch('/api/versions', { cache: 'no-store' });
         if (r.status === 401) { DB._needLogin(); return 0; }
         if (!r.ok) return 0;
-        const v = await r.json(); const tv = v.t || {};
+        const v = await r.json(); const tv = v.t || {}; DB.locked = !!v.locked;   // 1.18.0: 관리자 잠금 (다른 PC 에서 정하면 여기도)
         if (v.cloud && ERP.cloudBrief) ERP.cloudBrief(v.cloud);   // 18차: 구글 드라이브 공유 상태 (왼쪽 아래)
         for (const n of Object.keys(ERP.TABLES)) {
           if ((tv[n] || 0) === (DB.sver[n] || 0) || DB._saving[n]) continue;
@@ -436,6 +439,7 @@
     snapshot() { const o = { app: 'colorpencil-erp', version: 1, created: new Date().toISOString(), meta: DB.meta, tables: {} }; Object.keys(ERP.TABLES).forEach(n => { o.tables[n] = DB.rows(n); }); return o; },
     async restore(o) {
       if (!o || !o.tables) throw new Error('invalid backup');
+      DB._admin();
       Object.keys(ERP.TABLES).forEach(n => { DB.t[n] = (o.tables[n] || []).map(r => r._id ? r : Object.assign({ _id: uid() }, r)); DB.ver[n]++; });
       DB.meta = Object.assign({}, o.meta || {}, { seeded: DB.meta.seeded || new Date().toISOString() });
       await DB.persistAll();

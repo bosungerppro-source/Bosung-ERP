@@ -456,6 +456,7 @@
           if (!(await ERP.confirm(L(d + ' 주문 ' + openOs.length + '건을 입고 완료로 할까요?\n입고예정에서 빠집니다. 재고는 창고 입출고장 · 수불 입력으로 들어옵니다.', 'Đánh dấu ' + openOs.length + ' đơn ngày ' + d + ' đã nhập?')))) return;
           openOs.forEach(o => setRecv(o, true)); ERP.render(); } }, L('입고 완료', 'Đã nhập')) : null,
         h('button', { class: 'icon-btn', title: L('이 주문 칸 지우기', 'Xóa cột này'), onclick: async () => {
+          if (os.length && !ERP.needAdmin()) return;
           if (os.length && !(await ERP.confirm(L(d + ' 주문 ' + os.length + '건을 지울까요?', 'Xóa ' + os.length + ' đơn ngày ' + d + '?'), L('삭제', 'Xóa'), true))) return;
           if (os.length) DB.remove('buy_orders', os.map(o => o._id)); st.newDates = st.newDates.filter(x => x !== d); ERP.render(); } }, '×')));
     };

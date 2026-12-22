@@ -60,7 +60,8 @@
       const M = MODES();
       const rows = jobs.map(j => {
         const cb = h('input', { type: 'checkbox', checked: !!j.include, disabled: !j.table || !j.rows.length, onchange: (e) => { j.include = e.target.checked; sum(); } });
-        const modes = j.modes ? j.modes() : j.table === 'prod_log' ? { range: M.range } : M;   // 1.13.20: 생산 일보는 기간 교체만 (키가 없어 덮어쓰기 = 끝에 추가 → 두 배)
+        const modes = Object.assign({}, j.modes ? j.modes() : j.table === 'prod_log' ? { range: M.range } : M);
+        if (ERP.locked() && modes.replace && modes.upsert) { delete modes.replace; if (j.mode === 'replace') j.mode = 'upsert'; }   // 1.18.0: 잠긴 PC 는 전체 교체 없음   // 1.13.20: 생산 일보는 기간 교체만 (키가 없어 덮어쓰기 = 끝에 추가 → 두 배)
         const sel = j.table ? h('select', { class: 'inp', onchange: (e) => { j.mode = e.target.value; show(); } }, Object.keys(modes).map(k => h('option', { value: k, selected: j.mode === k }, modes[k]))) : null;
         const extra = [];
         if (j.table === 'prod_log') extra.push(h('input', { class: 'inp', type: 'date', title: L('이 날짜 이후만 반영', 'Chỉ áp dụng từ ngày'), value: j.since || '', onchange: (e) => { j.since = e.target.value; } }));
@@ -117,6 +118,7 @@
       // 1.13.20: 오늘 뒤 날짜의 생산 일보는 반영하지 않는다 (11-03: 10-29 권취 일보가 손으로 고른 11-27 로 들어감)
       const fut = sel.filter(j => j.table === 'prod_log' && j.rows.some(r => r.date && String(r.date) > F.today()));
       if (fut.length) { ERP.toast(L('생산일자가 오늘 뒤입니다 — 날짜를 고치세요: ', 'Ngày sản xuất sau hôm nay — hãy sửa ngày: ') + fut.map(j => j.sheet + ' (' + j.rows.map(r => r.date).filter(Boolean).sort().pop() + ')').join(', '), 'warn'); return; }
+      if (sel.some(j => j.table && j.mode === 'replace') && !ERP.needAdmin()) return;
       if (sel.some(j => j.mode === 'replace') && !(await ERP.confirm(L('"전체 교체"가 선택되어 있습니다. 기존 데이터가 삭제됩니다. 계속할까요?', 'Đã chọn "Thay toàn bộ" – dữ liệu cũ sẽ bị xóa. Tiếp tục?')))) return;
       const noScope = sel.filter(j => j.custom === 'stock' && !j.scope); if (noScope.length) { ERP.toast(L('재고현황의 범위(창고/공장)를 고르세요', 'Hãy chọn phạm vi cho file tồn kho'), 'warn'); return; }
       const reopen = sel.filter(j => (j.custom === 'stock' || j.custom === 'whopen') && j.mode === 'open' && DB.rows('stock_open').some(r => r.scope === j.scope && r.grp !== 'floor'));
@@ -196,7 +198,7 @@
   }
   function googleTab(host) {
     // 1.13.3: 사내망의 다른 PC 브라우저는 주소 · 키를 보지도 바꾸지도 않는다 (키는 서버만 앎 — 올리기 · 가져오기는 서버가 키를 넣어 보냄)
-    const own = DB.mode !== 'server' || !DB.ping || DB.ping.loopback !== false;
+    const own = (DB.mode !== 'server' || !DB.ping || DB.ping.loopback !== false) && !ERP.locked();
     const g = G(); const url = h('input', { class: 'inp', value: g.url, disabled: !own, placeholder: 'https://script.google.com/macros/s/…/exec', style: { width: '100%' } });
     const tok = h('input', { class: 'inp', type: 'password', value: g.token, disabled: !own, placeholder: own ? '' : L('ERP 가 실행 중인 PC 에서만', 'Chỉ trên máy đang chạy ERP'), style: { width: '260px' } });
     const log = h('pre', { class: 'help', style: { background: '#F6F8FA', padding: '10px', borderRadius: '8px', minHeight: '60px', maxHeight: '220px', overflow: 'auto', whiteSpace: 'pre-wrap' } });
@@ -215,8 +217,9 @@
     const noMobile = () => say(L('ⓘ 휴대폰 보기(설정 → 휴대폰으로 보기)를 쓰려면 google/Code.gs 4판을 다시 붙여넣고 새 버전으로 배포하세요.', 'ⓘ Muốn xem trên điện thoại, hãy dán lại google/Code.gs bản 4 và triển khai phiên bản mới.'));
     const noCloud = () => say(L('ⓘ 여러 PC 자료 공유를 쓰려면 위 카드의 [Apps Script 코드 복사] 로 8판 코드를 붙여넣고 새 버전으로 배포하세요.', 'ⓘ Muốn dùng chung dữ liệu nhiều máy, hãy dán mã bản 8 ([Sao chép mã Apps Script] ở thẻ trên) và triển khai phiên bản mới.'));
     bTest.onclick = busy(bTest, async () => { const j = await gcall({ action: 'ping' }); say('✓ ' + j.sheet + ' ' + j.url); if (!(j.ver >= 2)) oldScript(); else if (!(j.ver >= 3)) noBackup(); else if (!(j.ver >= 4)) noMobile(); else if (!(j.ver >= 5)) noCloud(); });
-    bPush.onclick = busy(bPush, async () => { const n = names(); if (!n.length) return; const pj = await gcall({ action: 'ping' }); if (!(pj.ver >= 2)) oldScript(); say(L('업로드 시작', 'Bắt đầu đẩy')); await gpush(n, prog); say('✓ ' + L('완료', 'Xong')); });
-    bPull.onclick = busy(bPull, async () => { const n = names(); if (!n.length) return; if (!(await ERP.confirm(L('선택한 표의 현재 데이터를 구글 시트 내용으로 교체합니다. 계속할까요?', 'Dữ liệu các bảng đã chọn sẽ bị thay bằng nội dung Google Sheet. Tiếp tục?') + ERP.cloudWarn()))) return; await gpull(n, prog); say('✓ ' + L('완료', 'Xong')); ERP.toast(L('구글 시트 데이터를 가져왔습니다', 'Đã lấy dữ liệu từ Google Sheet'), 'ok'); });
+    bPush.onclick = busy(bPush, async () => { if (!ERP.needAdmin()) return; const n = names(); if (!n.length) return; const pj = await gcall({ action: 'ping' }); if (!(pj.ver >= 2)) oldScript(); say(L('업로드 시작', 'Bắt đầu đẩy')); await gpush(n, prog); say('✓ ' + L('완료', 'Xong')); });
+    if (ERP.locked()) [bPush, bPull].forEach(b => { b.disabled = true; b.title = ERP.lockText(); });   // 올리기도 시트를 비우고 다시 쓴다
+    bPull.onclick = busy(bPull, async () => { if (!ERP.needAdmin()) return; const n = names(); if (!n.length) return; if (!(await ERP.confirm(L('선택한 표의 현재 데이터를 구글 시트 내용으로 교체합니다. 계속할까요?', 'Dữ liệu các bảng đã chọn sẽ bị thay bằng nội dung Google Sheet. Tiếp tục?') + ERP.cloudWarn()))) return; await gpull(n, prog); say('✓ ' + L('완료', 'Xong')); ERP.toast(L('구글 시트 데이터를 가져왔습니다', 'Đã lấy dữ liệu từ Google Sheet'), 'ok'); });
     bSnap.onclick = busy(bSnap, async () => { const j = await gcall({ action: 'snapshot' }); say('✓ Drive: ' + j.name + ' ' + j.url); });
     // 18차: 맨 위 = 여러 PC 자료 공유 (구글 드라이브) 카드 — Apps Script 코드 · 배포 · 주소도 여기서. 아래 카드는 표를 구글 시트로 보내 보기 · 가져오기
     host.append(ERP.cloudCard(), h('div', { class: 'grid2' },
@@ -238,7 +241,7 @@
     const fi = h('input', { type: 'file', accept: '.json,.gz', style: { display: 'none' }, onchange: async (e) => { const f = e.target.files[0]; if (!f) return; try { const o = JSON.parse(await readText(f)); if (!o.tables) throw new Error('invalid'); if (!(await ERP.confirm(L('현재 데이터를 백업 파일 내용으로 교체합니다. 계속할까요?', 'Dữ liệu hiện tại sẽ bị thay bằng file sao lưu. Tiếp tục?') + ERP.cloudWarn()))) return; await DB.restore(o); ERP.toast(L('복원했습니다', 'Đã khôi phục'), 'ok'); ERP.render(); } catch (err) { ERP.toast(L('올바른 백업 파일이 아닙니다', 'File sao lưu không hợp lệ'), 'bad'); } } });
     host.append(h('div', { class: 'card' }, h('h3', L('JSON 백업 / 복원', 'Sao lưu / khôi phục JSON')),
       h('p', { class: 'help' }, L('모든 표를 하나의 파일로 저장합니다. 설치형은 데이터 폴더에 매일 자동 백업(14일 보관)도 만들어집니다. PC 가 고장 나도 남도록 설정 → "사내망 접속 · 자동 백업" 에서 USB · NAS · 구글 드라이브에 매일 자동 백업을 켜세요. 복원은 .json 과 구글 드라이브의 .json.gz 를 모두 받습니다.', 'Lưu toàn bộ bảng vào một file. Bản cài đặt tự sao lưu hằng ngày (giữ 14 ngày) trong thư mục dữ liệu. Để không mất dữ liệu khi hỏng máy, hãy bật sao lưu tự động hằng ngày ra USB · NAS · Google Drive ở Cài đặt → "Mạng nội bộ · Sao lưu tự động". Khôi phục nhận cả .json và .json.gz từ Google Drive.')),
-      h('div', { class: 'toolbar' }, h('button', { class: 'btn primary', onclick: () => ERP.download('ERP_backup_' + F.today() + '.json', new Blob([JSON.stringify(DB.snapshot())], { type: 'application/json' })) }, L('백업 파일 내려받기', 'Tải file sao lưu')), h('button', { class: 'btn', onclick: () => fi.click() }, L('백업에서 복원', 'Khôi phục từ file')), fi)));
+      h('div', { class: 'toolbar' }, h('button', { class: 'btn primary', onclick: () => ERP.download('ERP_backup_' + F.today() + '.json', new Blob([JSON.stringify(DB.snapshot())], { type: 'application/json' })) }, L('백업 파일 내려받기', 'Tải file sao lưu')), h('button', { class: 'btn', disabled: ERP.locked(), title: ERP.locked() ? ERP.lockText() : null, onclick: () => { if (ERP.needAdmin()) fi.click(); } }, L('백업에서 복원', 'Khôi phục từ file')), fi)));
   }
 
   ERP.pages.data = { ko: '엑셀 · 구글 연동', vi: 'Excel · Google', render(root) {
@@ -267,7 +270,7 @@
         h('dl', { class: 'kv' }, h('dt', L('기초재고 · 창고', 'Tồn đầu · Kho')), h('dd', od.WH ? od.WH + ' · ' + F.n(n.WH) + L('행', ' dòng') : '–'), h('dt', L('기초재고 · 공장', 'Tồn đầu · Xưởng')), h('dd', od.FAC ? od.FAC + ' · ' + F.n(n.FAC) + L('행', ' dòng') : '–'),
           h('dt', L('현장 실사 (공정 중)', 'Kiểm kê hiện trường')), h('dd', od.FLOOR ? od.FLOOR + ' · ' + F.n(n.FLOOR) + L('행', ' dòng') : '–')),
         h('p', { class: 'help' }, L('기초재고를 다시 잡으려면 시작일에 ECOUNT 재고현황을 내려받아 엑셀 업로드에서 "기초재고로 설정"으로 올리세요.', 'Để đặt lại tồn đầu: tải "Tồn kho" ECOUNT vào ngày bắt đầu và chọn "Đặt làm tồn đầu kỳ".')),
-        h('div', { class: 'toolbar' }, h('button', { class: 'btn', disabled: !samples.length, onclick: () => sampleDialog(samples) }, L('예시 데이터 한 번에 삭제', 'Xóa toàn bộ dữ liệu mẫu') + (samples.length ? ' (' + samples.length + ')' : ''))));
+        h('div', { class: 'toolbar' }, h('button', { class: 'btn', disabled: !samples.length || ERP.locked(), title: ERP.locked() ? ERP.lockText() : null, onclick: () => { if (ERP.needAdmin()) sampleDialog(samples); } }, L('예시 데이터 한 번에 삭제', 'Xóa toàn bộ dữ liệu mẫu') + (samples.length ? ' (' + samples.length + ')' : ''))));
     }
     function sampleDialog(list) {
       const cbs = new Map();
@@ -376,10 +379,11 @@
           [['auto', L('자동 (이 PC 형식: ', 'Tự động (máy này: ') + (F.decimalSep() === ',' ? '1.234,5' : '1,234.5') + ')'], ['dot', '1,234.5 (' + L('소수점 .', 'thập phân .') + ')'], ['comma', '1.234,5 (' + L('소수점 ,', 'thập phân ,') + ')']].map(o => h('option', { value: o[0], selected: DB.setting('numFmt', 'auto') === o[0] }, o[1]))),
           h('small', { class: 'muted' }, L('엑셀에서 복사한 수량이 1000 배로 작거나 크게 들어가면 여기서 바꾸세요.', 'Nếu số lượng dán từ Excel bị sai 1000 lần, hãy đổi ở đây.')))),
       h('div', { class: 'card' }, h('h3', L('데이터', 'Dữ liệu')), info, lan,
-        h('div', { class: 'toolbar' },
-          h('button', { class: 'btn', onclick: async () => { if (!(await ERP.confirm(L('현재 데이터를 지우고 샘플(첨부 엑셀) 데이터로 되돌립니다.', 'Xóa dữ liệu hiện tại và nạp lại dữ liệu mẫu (từ Excel đính kèm).') + ERP.cloudWarn()))) return; await DB.loadSeed(); ERP.toast(L('샘플 데이터로 초기화했습니다', 'Đã nạp lại dữ liệu mẫu'), 'ok'); ERP.render(); } }, L('샘플 데이터로 초기화', 'Nạp lại dữ liệu mẫu')),
-          h('button', { class: 'btn danger', onclick: async () => { if (!(await ERP.confirm(L('모든 데이터를 삭제합니다 (빈 상태에서 엑셀로 새로 시작). 먼저 백업하세요.', 'Xóa TOÀN BỘ dữ liệu (bắt đầu mới từ Excel). Hãy sao lưu trước.') + ERP.cloudWarn()))) return; await DB.wipe(); ERP.toast(L('모두 삭제했습니다', 'Đã xóa hết'), 'ok'); ERP.render(); } }, L('전체 삭제 (빈 상태)', 'Xóa toàn bộ')))),
+        ERP.locked() ? h('p', { class: 'help' }, L('초기화 · 전체 삭제: ', 'Nạp lại · xóa toàn bộ: ') + ERP.lockText()) : h('div', { class: 'toolbar' },
+          h('button', { class: 'btn', onclick: async () => { if (!ERP.needAdmin() || !(await ERP.confirm(L('현재 데이터를 지우고 샘플(첨부 엑셀) 데이터로 되돌립니다.', 'Xóa dữ liệu hiện tại và nạp lại dữ liệu mẫu (từ Excel đính kèm).') + ERP.cloudWarn()))) return; await DB.loadSeed(); ERP.toast(L('샘플 데이터로 초기화했습니다', 'Đã nạp lại dữ liệu mẫu'), 'ok'); ERP.render(); } }, L('샘플 데이터로 초기화', 'Nạp lại dữ liệu mẫu')),
+          h('button', { class: 'btn danger', onclick: async () => { if (!ERP.needAdmin() || !(await ERP.confirm(L('모든 데이터를 삭제합니다 (빈 상태에서 엑셀로 새로 시작). 먼저 백업하세요.', 'Xóa TOÀN BỘ dữ liệu (bắt đầu mới từ Excel). Hãy sao lưu trước.') + ERP.cloudWarn()))) return; await DB.wipe(); ERP.toast(L('모두 삭제했습니다', 'Đã xóa hết'), 'ok'); ERP.render(); } }, L('전체 삭제 (빈 상태)', 'Xóa toàn bộ')))),
       stockCard(),
+      DB.mode === 'server' ? ERP.adminCard() : null,
       DB.mode === 'server' ? lanCard() : null,
       DB.mode === 'server' ? updateCard() : null,
       DB.mode === 'server' ? ERP.cloudMini() : null,

@@ -57,13 +57,14 @@
     }
     draw();
     ERP.modal({ title: poNo ? L('수주 편집 · ', 'Sửa PO · ') + poNo : L('신규 수주 등록', 'Thêm PO mới'), width: '960px', body,
-      buttons: [{ label: L('취소', 'Hủy') }].concat(poNo ? [{ label: L('PO 전체 삭제', 'Xóa cả PO'), kind: 'danger', onClick: async () => { if (!(await ERP.confirm(L('PO ' + poNo + '의 ' + exist.length + '개 품번 라인을 모두 삭제할까요?', 'Xóa toàn bộ ' + exist.length + ' dòng của PO ' + poNo + '?'), L('삭제', 'Xóa'), true))) return false; DB.remove('po', exist.map(x => x._id)); ERP.state.ord.sel = null; ERP.render(); } }] : []).concat([{ label: L('저장', 'Lưu'), kind: 'primary', onClick: () => {
+      buttons: [{ label: L('취소', 'Hủy') }].concat(poNo && !ERP.locked() ? [{ label: L('PO 전체 삭제', 'Xóa cả PO'), kind: 'danger', onClick: async () => { if (!ERP.needAdmin() || !(await ERP.confirm(L('PO ' + poNo + '의 ' + exist.length + '개 품번 라인을 모두 삭제할까요?', 'Xóa toàn bộ ' + exist.length + ' dòng của PO ' + poNo + '?'), L('삭제', 'Xóa'), true))) return false; DB.remove('po', exist.map(x => x._id)); ERP.state.ord.sel = null; ERP.render(); } }] : []).concat([{ label: L('저장', 'Lưu'), kind: 'primary', onClick: () => {
         H.po_no = String(H.po_no || '').trim(); const ls = lines.filter(l => l.item_no);
         if (!H.po_no) { ERP.toast(L('PO 번호를 입력하세요', 'Nhập số PO'), 'warn'); return false; }
         if (!ls.length) { ERP.toast(L('품번을 1개 이상 입력하세요', 'Nhập ít nhất 1 mã hàng'), 'warn'); return false; }
         if (!poNo && DB.rows('po').some(p => C.poNoOf(p) === H.po_no)) { ERP.toast(L('이미 있는 PO 번호입니다. 목록에서 선택해 "수주 편집"으로 품번을 추가하세요.', 'PO đã tồn tại. Hãy chọn trong danh sách rồi Sửa PO để thêm mã.'), 'warn'); return false; }
         const dup = ls.map(l => l.item_no).filter((v, i, a) => a.indexOf(v) !== i); if (dup.length) ERP.toast(L('같은 품번이 중복 입력되었습니다: ', 'Trùng mã hàng: ') + dup[0], 'warn');
-        const keep = new Set(ls.filter(l => l._id).map(l => l._id)); DB.remove('po', exist.filter(x => !keep.has(x._id)).map(x => x._id));
+        const keep = new Set(ls.filter(l => l._id).map(l => l._id)), gone = exist.filter(x => !keep.has(x._id)); if (gone.length > ERP.LOCK_ROWS && !ERP.needAdmin()) return false;
+        DB.remove('po', gone.map(x => x._id));
         const lineOf = (l) => ({ item_no: l.item_no, kind: l.kind || undefined, color: l.color || undefined, sets: l.sets === '' ? undefined : l.sets, pcs: l.pcs === '' ? undefined : l.pcs, cs: l.cs === '' ? undefined : l.cs });
         const clean = (l) => { const o = Object.assign({}, H, lineOf(l)); Object.keys(o).forEach(k => { if (o[k] === '' || o[k] === undefined) delete o[k]; }); if (C.isPoNone(o.po_no)) delete o.po_no; return o; };   // 1.13.19: PO미정 에 더한 줄은 PO 빈칸으로
         const changed = Object.keys(H).filter(k => k !== 'po_no' && String(H[k]) !== String(H0[k]));

@@ -472,6 +472,13 @@ Dán nguyên prompt dưới đây vào Claude để tạo lại hoặc mở rộ
 - `ERP.cpCode`: `CP(CL|NO|PS)` + 숫자 3자리 + `A` 만. 다른 A 코드 (R-031A · 04-…-005A) · 포장 (PCK, 코드 = 수주 품번) 은 그대로. 현장 재고 실사 · ECOUNT 품목 · BOM 업로드에는 넣지 않았다.
 - 시험: `npm run test:v21` 8장.
 
+**1.18.0 (2026-12-22) — 관리자 잠금** (사용자 2026-12-22 "직원들에게 파일나눠줄건대 데이터를 초기화하거나 전체 삭제 같은거 못하게")
+- 공유 설정 `adminLock` {salt, hash (scrypt)} + PC 마다 `<data>/admin.json` {hash}: 같으면 관리자 PC, 아니면 잠김. 사내망 브라우저는 언제나 잠김. 비밀번호가 없으면 모두 예전 그대로.
+- `adminLock` 은 화면에 보내지 않고 PATCH · PUT /api/meta 로 못 바꾼다 (전체 삭제 · 복원을 해도 남음). 바꾸기는 `/api/admin/set · unlock · lock · clear`. 5번 틀리면 1분 기다림.
+- 화면: `app/js/admin.js` (`ERP.locked()` · `ERP.needAdmin()` · 설정 카드). 자료를 통째로 지우거나 바꾸는 새 단추를 만들면 꼭 `needAdmin()` 을 넣는다. `DB.wipe · restore · loadSeed` 도 막는다.
+- 서버: 구글 덮어쓰기는 구글 쪽 설정의 adminLock 까지 보고 막는다 (아직 연결 안 한 PC 에서도). 공유 끄기 · Apps Script 코드도 막음.
+- 실수를 막는 장치이지 해킹을 막는 장치는 아니다 (그 PC 의 파일을 직접 고치면 풀 수 있음).
+
 **1.17.2 (2026-12-22) — BIC 연결 · 핫포일 · 주문 이유 칸** (사용자 2026-12-22 "연결해줘 같은거다" · "너가 만들어줘" · "조립수량으로 계산한다")
 - `INV.BOM_SAME` (8805085 → BIC) · `INV.bomCode`: 품번에 BOM 이 직접 없을 때만. 생산 계획 · MRP · 포장 일보 차감이 같이 쓴다.
 - 핫포일 `INV.foilOf(line, sub)`: 새로 조립하는 1자루 = 1개 (사용자가 미니도 1:1 로 정함). SIL · SUP → R-203, 펜슬 SIL → R-205, NEON → R-206, BIC → R-209, 다이알은 CRA 만 R-200. MARLIN · AMOS · 클릭 펜슬 없음. BOM 에 핫포일 줄이 있으면 그것을 쓴다.

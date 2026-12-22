@@ -648,7 +648,7 @@ async function ownerData(S) {
     ok('ERP 창을 닫기 · 업데이트 설치 · 사내망 재시작 전에 구글로 보냄 (flushAll → cloud.flush)', /async function flushAll\(\)/.test(main) && /info\.cloud\.flush\(15000\)/.test(main) && /beforeInstall: \(\) => flushAll\(\)/.test(main) && /flushAll\(\)\.then\(/.test(main) && /await flushAll\(\); app\.relaunch\(\)/.test(main));
     ok('Windows 자동 업데이트 시험이 cloudsync.js 바뀜에도 돎', /- 'cloudsync\.js'/.test(fs.readFileSync(path.join(ROOT, '.github', 'workflows', 'update-test.yml'), 'utf8')));
     const core = fs.readFileSync(path.join(ROOT, 'app', 'js', 'core.js'), 'utf8'), nsi = fs.readFileSync(path.join(ROOT, 'build', 'installer.nsi'), 'utf8');
-    eq('버전 1.17.2 (package · 화면 · 설치 프로그램)', [pkg.version, (core.match(/v: '([\d.]+)'/) || [])[1], (nsi.match(/!define VERSION "([\d.]+)"/) || [])[1], /-DVERSION=1\.17\.2 /.test(pkg.scripts.dist)], ['1.17.2', '1.17.2', '1.17.2', true]);
+    eq('버전 1.18.0 (package · 화면 · 설치 프로그램)', [pkg.version, (core.match(/v: '([\d.]+)'/) || [])[1], (nsi.match(/!define VERSION "([\d.]+)"/) || [])[1], /-DVERSION=1\.18\.0 /.test(pkg.scripts.dist)], ['1.18.0', '1.18.0', '1.18.0', true]);
     ok('index.html 에 cloud.js', /<script src="js\/cloud\.js"><\/script>/.test(fs.readFileSync(path.join(ROOT, 'app', 'index.html'), 'utf8')));
   });
 
@@ -1072,6 +1072,61 @@ async function ownerData(S) {
       ok('7판: 설정 카드 = 자료를 보낸 PC · 8판 안내 / 공유 카드 = 보낸 PC · [Apps Script 코드 복사] 로 8판 · 주소 그대로', /자료를 보낸 PC/.test(m7) && /PC-7판 \(이 PC\)/.test(m7) && /8판/.test(m7) && /자료를 보낸 PC/.test(c7) && /8판부터/.test(c7) && /Apps Script 코드 복사/.test(c7) && /주소는 그대로/.test(c7), { m7, c7 });
       await ctx.close();
     } finally { await browser.close(); }
+  });
+
+  // ------------------------------------------------------------------------------------------
+  await sec('14. 관리자 잠금 (1.18.0) — 비밀번호를 정하면 다른 PC 는 잠김 · 통째로 지우기 · 바꾸기만 막음', async () => {
+    const lan = Object.values(os.networkInterfaces()).flat().find(i => i && i.family === 'IPv4' && !i.internal);
+    const G2 = keep(await fakeGoogle(fs.readFileSync(CODE_FILE, 'utf8').replace("var TOKEN = 'CHANGE-ME';", "var TOKEN = '" + TK + "';")), googles), A2 = keep(await startPc(tmp('erp-v18-la-')), servers), B2 = keep(await startPc(tmp('erp-v18-lb-')), servers), N2 = keep(await startPc(tmp('erp-v18-ln-')), servers);
+    const adm = (S, p, b, o) => req(S.port, b === undefined ? 'GET' : 'POST', '/api/admin' + p, b, o); const st = async (S) => { const j = (await adm(S, '')).json; return [j.set, j.locked]; };
+    const cfg = { url: G2.url, token: TK, nat: nat() }, PW = 'test-pass-1', PW2 = 'test-pass-2';
+    await ownerData(A2); await patchMeta(A2, { gUrl: G2.url, gToken: TK }); await capi(A2, 'connect', Object.assign({ mode: 'upload' }, cfg)); await capi(B2, 'connect', Object.assign({ mode: 'replace' }, cfg));
+    eq('비밀번호가 없으면 예전 그대로 (잠기지 않음)', [await st(A2), await st(B2)], [[false, false], [false, false]]);
+    eq('짧은 비밀번호는 안 됨', [(await adm(A2, '/set', { pw: '123' })).json.error, await st(A2)], ['SHORT', [false, false]]);
+    await adm(A2, '/set', { pw: PW }); await sync(A2); await sync(B2);
+    eq('정한 PC = 관리자, 공유하는 다른 PC = 잠김', [await st(A2), await st(B2)], [[true, false], [true, true]]);
+    const raw = JSON.stringify([await metaOf(A2), (await req(A2.port, 'GET', '/api/db')).json.meta]);
+    ok('비밀번호 정보는 화면에 보내지 않음 · 글자 그대로 저장하지 않음', !/adminLock/.test(raw) && !fs.readFileSync(path.join(A2.dataDir, 'meta.json'), 'utf8').includes(PW) && !fs.readFileSync(path.join(A2.dataDir, 'admin.json'), 'utf8').includes(PW));
+    const off = await capi(B2, 'off'), code = await capi(B2, 'code', { token: TK }), ow = await capi(B2, 'connect', Object.assign({ mode: 'overwrite' }, cfg));
+    eq('잠긴 PC: 공유 끄기 · 코드 · 구글 덮어쓰기 · 비밀번호 바꾸기 · 없애기 안 됨', [off.status, code.status, ow.json.code, (await adm(B2, '/set', { pw: PW2 })).status, (await adm(B2, '/clear', {})).status, (await stat(B2)).on], [403, 403, 'ADMIN', 403, 403, true]);
+    await patchMeta(B2, { gUrl: 'http://x', adminLock: { salt: '00', hash: '00' }, buyLead: 61 }, ['adminLock']); await req(B2.port, 'PUT', '/api/meta', Object.assign(await metaOf(B2), { adminLock: null }));
+    const mb = await metaOf(B2); eq('설정으로도 잠금 · 구글 주소를 못 바꿈, 다른 설정은 됨', [await st(B2), mb.gUrl === G2.url, mb.buyLead], [[true, true], true, 61]);
+    const nc = await capi(N2, 'check', cfg), no = await capi(N2, 'connect', Object.assign({ mode: 'overwrite' }, cfg));
+    eq('아직 연결 안 한 PC 도 연결 코드로 구글 자료를 덮어쓰지 못함', [nc.json.admin, no.json.code, (await stat(N2)).on, G2.rows('po').length], [true, 'ADMIN', false, 3]);
+    await putT(B2, 'po', (await getT(B2, 'po')).concat([{ _id: 'poB', po_no: 'P-B', item_no: 'IT-B', sets: 1 }])); await sync(B2); await sync(A2);
+    ok('잠긴 PC 에서 입력한 것은 그대로 관리자 PC 로', byId(await getT(A2, 'po'), 'poB'));
+    if (lan) { const L2 = keep(await startPc(tmp('erp-v18-ll-'), { host: '0.0.0.0' }), servers); await req(L2.port, 'PUT', '/api/lan/pin', { pin: '1234' }); await adm(L2, '/set', { pw: PW });
+      const q = { host: lan.address, localAddress: lan.address }; const lg = await req(L2.port, 'POST', '/api/login', { pin: '1234' }, q); q.cookie = String(lg.headers['set-cookie']).split(';')[0];
+      eq('사내망 브라우저: 언제나 잠김 · 비밀번호를 넣어도 못 품', [(await req(L2.port, 'GET', '/api/admin', undefined, q)).json.locked, (await adm(L2, '/unlock', { pw: PW }, q)).status], [true, 403]); }
+
+    const browser = await pw.chromium.launch(exe ? { executablePath: exe } : {});
+    try {
+      const ctx = await browser.newContext({ viewport: { width: 1400, height: 900 } });
+      const open = async (S) => { const p = await ctx.newPage(); p.on('pageerror', e => errors.push('pageerror: ' + e.message)); p.on('dialog', d => d.accept());
+        await p.goto(S.url + '/#/settings'); await p.waitForFunction(() => window.ERP && ERP.db && ERP.db.ready && document.querySelector('#adminCard .help:not(:empty)') && !/^…$/.test(document.querySelector('#adminCard .help').textContent), null, { timeout: 60000 }); return p; };
+      const see = (p) => p.evaluate(async () => { const T = () => document.querySelector('main, #main, body').innerText; const s = T(); ERP.state.dataTab = 'backup'; ERP.goto('data'); await new Promise(r => setTimeout(r, 300)); const b = [...document.querySelectorAll('button')].find(x => /백업에서 복원/.test(x.textContent)); const rest = b && b.disabled; ERP.goto('settings'); await new Promise(r => setTimeout(r, 300)); return [ERP.locked(), /전체 삭제 \(빈 상태\)/.test(s), /샘플 데이터로 초기화/.test(s), rest]; });
+      const PA = await open(A2), PB = await open(B2);
+      eq('화면: 관리자 PC 는 단추가 있고, 잠긴 PC 는 전체 삭제 · 초기화가 없고 복원이 꺼짐', [await see(PA), await see(PB)], [[false, true, true, false], [true, false, false, true]]);
+      const tryAll = await PB.evaluate(async () => { const D = ERP.db, n = () => D.rows('prod_log').length, a = n(); const t = async (f) => { try { await f(); return 'ok'; } catch (e) { return /관리자/.test(e.message) ? 'no' : e.message; } }; const r = [await t(() => D.wipe()), await t(() => D.loadSeed()), await t(() => D.restore({ tables: {} }))]; return r.concat(n() === a && a > 0); });
+      eq('잠긴 PC: 전체 삭제 · 초기화 · 복원을 직접 불러도 막고 자료 그대로', tryAll, ['no', 'no', 'no', true]);
+      const bulk = await PB.evaluate(async () => { const w = (ms) => new Promise(r => setTimeout(r, ms)); const host = document.createElement('div'); document.body.append(host); const rows = Array.from({ length: 12 }, (_, i) => ({ _id: 'zz' + i, code: 'ZZ' + i, name: 'n' })); ERP.db.addMany('items', rows); const c = ERP.confirm; ERP.confirm = async () => true;
+        const t = ERP.grid({ table: 'items', rows: () => ERP.db.rows('items').filter(r => /^ZZ/.test(r.code)) }); host.append(t.el || t); await w(100); const n = () => ERP.db.rows('items').filter(r => /^ZZ/.test(r.code)).length; const del = () => [...host.querySelectorAll('button')].find(b => /선택 삭제/.test(b.textContent));
+        const all = () => host.querySelector('thead input[type=checkbox]'); all().click(); await w(50); del().click(); await w(100); const a = n(); const cb = [...host.querySelectorAll('tbody input[type=checkbox]')]; cb[0].click(); await w(50); [...host.querySelectorAll('tbody input[type=checkbox]')][1].click(); await w(50); const lab = del().textContent; del().click(); await w(100); const b = n(); ERP.confirm = c; host.remove(); return [a, lab, b]; });
+      eq('잠긴 PC: 12줄 한꺼번에 지우기는 막고, 10줄은 됨', bulk, [12, '선택 삭제 (10)', 2]);
+      const btns = await PB.evaluate(async () => { const w = (ms) => new Promise(r => setTimeout(r, ms)); ERP.state.dataTab = 'google'; ERP.goto('data'); await w(500); const f = (re) => { const b = [...document.querySelectorAll('button')].find(x => re.test(x.textContent)); return b ? b.disabled : null; }; const r = [f(/구글 시트로 올리기/), f(/구글 시트에서 가져오기/), f(/공유 끄기/), f(/직원 PC 연결 코드/), f(/지금 맞추기/)]; ERP.goto('settings'); await w(400); return r; });
+      eq('잠긴 PC: 시트 올리기 · 가져오기 꺼짐, 공유 끄기 · 연결 코드 없음, 지금 맞추기는 됨', btns, [true, true, null, null, false]);
+      // 비밀번호로 풀기
+      await PB.fill('#adminCard input[name=adminPw]', 'wrong-pass'); await PB.click('#adminCard button:has-text("관리자 PC 로 바꾸기")'); await PB.waitForTimeout(600); const bad = await st(B2);
+      await PB.fill('#adminCard input[name=adminPw]', PW); await PB.click('#adminCard button:has-text("관리자 PC 로 바꾸기")'); await PB.waitForFunction(() => /전체 삭제 \(빈 상태\)/.test(document.body.innerText), null, { timeout: 15000 });
+      eq('틀린 비밀번호는 그대로 잠김, 맞으면 풀리고 단추가 나옴', [bad, await st(B2)], [[true, true], [true, false]]);
+      await PA.evaluate(() => ERP.db.wipe()); eq('관리자 PC 의 전체 삭제는 되고, 잠금은 남음', [(await getT(A2, 'po')).length, await st(A2)], [0, [true, false]]);
+    } finally { await browser.close(); }
+    await patchMeta(A2, { gUrl: G2.url, gToken: TK });   // 전체 삭제는 구글 주소도 지움 (예전부터) → 다시 넣고 공유
+    await adm(A2, '/set', { pw: PW2 }); await sync(A2); await sync(B2); eq('비밀번호를 바꾸면 다른 관리자 PC 는 다시 잠김', [await st(A2), await st(B2)], [[true, false], [true, true]]);
+    const tr = []; for (let i = 0; i < 6; i++) tr.push((await adm(B2, '/unlock', { pw: 'nope' + i })).status); eq('5번 틀리면 잠시 기다림', tr, [400, 400, 400, 400, 400, 429]);
+    await adm(A2, '/clear', {}); await sync(A2); await sync(B2); await adm(A2, '/set', { pw: PW }); await adm(B2, '/set', { pw: 'staff-pass' }); await sync(A2); await sync(B2); await sync(A2);
+    eq('두 PC 가 동시에 정하면 먼저 공유된 비밀번호가 남음', [await st(A2), await st(B2)], [[true, false], [true, true]]);
+    await adm(A2, '/clear', {}); await sync(A2); await sync(B2); eq('잠금 없애기 → 모두 풀림', [await st(A2), await st(B2)], [[false, false], [false, false]]);
   });
 
   ok('화면 오류 없음', !errors.length, errors.slice(0, 6));
