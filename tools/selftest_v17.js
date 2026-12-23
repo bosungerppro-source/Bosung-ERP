@@ -83,8 +83,8 @@ const FLOOR = '2026-08-31', EC = '2026-06-30';
     const c = await cards(); const by = Object.fromEntries(c.map(x => [x.id, x]));
     eq('카드 = 사출 · 리필 성형 · 조립 · 종이 권취 · 포장 · 분류 안 된 품목 · 단계 카드 없음', [c.map(x => [x.id, x.title]), await ev(() => document.querySelectorAll('main .flow .st').length)],
       [[['INJ', '사출 재고'], ['REF', '리필 성형 재고'], ['ASM', '조립 재고'], ['WRP', '종이 권취 재고'], ['PCK', '포장 재고'], ['NONE', '분류 안 된 품목']], 0]);
-    // 현재 = 현장 실사 + 그 뒤 수불 (A-M1 100 + 50 − 30 = 120, A-M2 20 → Mini 140 · Dial 30 + 10 = 40 · A-P1 조립 중간품 40 · A-Z 품목군 없음 5)
-    eq('조립 = 품목군 × 구분 · 칸마다 합계 (조립품 + 중간품은 안 더함)', [by.ASM.head, by.ASM.rows], [['품목군 \\ 구분', '조립품', '조립 중간품'], [['Mini', '140', '·'], ['Dial', '40', '·'], ['Pencil', '·', '40'], ['품목군 미지정', '5', '·'], ['합계', '185', '40']]]);
+    // 현재 = 현장 실사 + 그 뒤 수불 (A-M1 100 + 50 − 30 = 120, A-M2 20 → Mini 140 · Dial 30 + 10 = 40 · A-P1 부속품 40 · A-Z 품목군 없음 5)
+    eq('조립 = 품목군 × 구분 · 칸마다 합계 (조립품 + 중간품은 안 더함)', [by.ASM.head, by.ASM.rows], [['품목군 \\ 구분', '조립품', '부속품'], [['Mini', '140', '·'], ['Dial', '40', '·'], ['Pencil', '·', '40'], ['품목군 미지정', '5', '·'], ['합계', '185', '40']]]);
     eq('사출 = 배럴 Mini 525 (실사 500 + 창고 조정 25) · 리필 = Mini 50 · 포장 = SET 9 · CT 3 (단위끼리 안 더함) · 종이 권취 = 재고 없음', [by.INJ.rows, by.REF.rows, by.PCK.head, by.PCK.rows, by.WRP.rows],
       [[['배럴', '525']], [['Mini', '50'], ['합계', '50']], ['품목군 \\ 구분', '세트 (SET)', '박스 (CT)'], [['Pencil', '9', '3'], ['합계', '9', '3']], []]);
     eq('스탬핑 배럴 S-M1 은 공정 없음 (1.13.16) → 분류 안 된 품목 (ERP CODE 단계 WIP11 은 안 씀)', by.NONE.rows, [['S-M1', '70']]);
@@ -108,7 +108,7 @@ const FLOOR = '2026-08-31', EC = '2026-06-30';
     await A.click('.modal .wgal-item:has(b:text-is("현장 재고 (공정별 현재 재고)")) button'); await settle();
     const wOf = () => ev(() => Array.from(document.querySelectorAll('.wgrid .w[data-id=floor_stock]')).map(el => ({ title: el.querySelector('h2').textContent, head: Array.from(el.querySelectorAll('thead th')).map(t => t.innerText.trim()), rows: Array.from(el.querySelectorAll('tbody tr')).map(tr => Array.from(tr.children).map(td => td.innerText.trim())), w: el.dataset.w, help: (el.querySelector('p.help') || {}).textContent })));
     let w = await wOf();
-    eq('추가한 위젯 = 조립 재고 · 품목군 × 구분 (현장 재고 위 카드와 같은 숫자) · 가로 1칸 · 단위 PCS', w, [{ title: '조립 재고', head: ['품목군 \\ 구분', '조립품', '조립 중간품'], rows: ASM_ROWS, w: '1', help: '단위 PCS · 현재 재고' }]);
+    eq('추가한 위젯 = 조립 재고 · 품목군 × 구분 (현장 재고 위 카드와 같은 숫자) · 가로 1칸 · 단위 PCS', w, [{ title: '조립 재고', head: ['품목군 \\ 구분', '조립품', '부속품'], rows: ASM_ROWS, w: '1', help: '단위 PCS · 현재 재고' }]);
     await A.click('.wgrid .w[data-id=floor_stock] .wbar button[title="위젯 설정"]'); await A.waitForSelector('.modal select');
     const opts = await ev(() => Array.from(document.querySelectorAll('.modal select')).map(s => Array.from(s.options).map(o => o.textContent)));
     eq('⚙: 공정 (하나만 — 모든 공정 없음, 1.15.0) · 줄', opts, [['사출', '리필 성형', '조립', '종이 권취', '포장'], ['품목군까지', '품목 (색) 까지']]);
@@ -146,7 +146,7 @@ const FLOOR = '2026-08-31', EC = '2026-06-30';
     await tick('[data-v="MINI"]'); await tick('[data-v="PEN"]');
     eq('Mini · Pencil 을 고르면 (여러 개) 전체는 꺼짐', await dlg(), { label: '품목군', all: false, opts: [['MINI', 'Mini', true], ['REG', 'Dial', false], ['PEN', 'Pencil', true], ['', '품목군 미지정', false]] });
     await A.click('.modal .modal-foot button.primary'); await settle();
-    eq('저장 → 고른 품목군만: Mini 조립품 120 · Pencil 중간품 40 (제목 · 머리 그대로)', await wOf(), { title: '조립 재고', head: ['품목군 \\ 구분', '조립품', '조립 중간품'], rows: PICK });
+    eq('저장 → 고른 품목군만: Mini 조립품 120 · Pencil 중간품 40 (제목 · 머리 그대로)', await wOf(), { title: '조립 재고', head: ['품목군 \\ 구분', '조립품', '부속품'], rows: PICK });
     eq('위젯 설정에 저장 (공정 · 품목군)', await ev(() => { const o = ERP.dashLayout().find(x => x.id === 'floor_stock').o; return [o.proc, o.divs]; }), ['ASM', ['MINI', 'PEN']]);
     await ev(() => { ERP.state.dashEdit = false; ERP.render(); }); await settle();
     eq('편집을 끝내도 고른 것만', (await wOf()).rows, PICK);
@@ -1028,7 +1028,7 @@ const FLOOR = '2026-08-31', EC = '2026-06-30';
   await sec('11. 베트남어 · 휴대폰 폭 · 오류 없음', async () => {
     await ev(() => ERP.setLang('vi')); await floor();
     const c = (await cards()).find(x => x.id === 'ASM');
-    eq('베트남어: 조립 카드 제목 · 머리 · 합계', [c.title, c.head, c.rows.slice(-1)[0][0]], ['Lắp ráp — tồn', ['Nhóm \\ Loại', 'Hàng lắp ráp', 'Lắp ráp trung gian'], 'Tổng']);
+    eq('베트남어: 조립 카드 제목 · 머리 · 합계', [c.title, c.head, c.rows.slice(-1)[0][0]], ['Lắp ráp — tồn', ['Nhóm \\ Loại', 'Hàng lắp ráp', 'Phụ kiện'], 'Tổng']);
     await A.click('main .fpiv-card button[data-act="edit"]'); await settle();
     const vt = await ev(() => document.querySelector('main .fpiv').innerText);
     ok('베트남어 설정에 한글 없음', !/[가-힣]/.test(vt), vt.match(/.{0,20}[가-힣]+.{0,20}/g));

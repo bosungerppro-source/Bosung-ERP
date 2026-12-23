@@ -111,7 +111,7 @@ const OLD_PIVOTS = [{ id: 'asm', title: '리필 성형 · 조립 · 사출 재�
   await sec('4. 리필 · 조립 · 종이 권취 · 포장 · 분류 안 된 품목', async () => {
     const c = await cards(); const by = Object.fromEntries(c.map(x => [x.id, x]));
     eq('리필 성형 = 품목군 · 맨 아래 심 합계 (R-P1: ERP CODE 조립이어도 심)', [by.REF.head, by.REF.rows, by.REF.narrow], [['품목군', '현재 재고'], [['Mini', '600'], ['Pencil', '10'], ['합계', '610']], true]);
-    eq('조립 = 품목군 × 구분 · 칸마다 합계 (조립품 + 중간품은 안 더함) · Glass 없음', [by.ASM.head, by.ASM.rows], [['품목군 \\ 구분', '조립품', '조립 중간품'], [['Mini', '1,100', '·'], ['Pencil', '370', '·'], ['Click pencil', '·', '15'], ['합계', '1,470', '15']]]);
+    eq('조립 = 품목군 × 구분 · 칸마다 합계 (조립품 + 중간품은 안 더함) · Glass 없음', [by.ASM.head, by.ASM.rows], [['품목군 \\ 구분', '조립품', '부속품'], [['Mini', '1,100', '·'], ['Pencil', '370', '·'], ['Click pencil', '·', '15'], ['합계', '1,470', '15']]]);
     eq('종이 권취 = Glass (조립이 아님)', [by.WRP.head, by.WRP.rows], [['품목군', '현재 재고'], [['Glass', '100'], ['합계', '100']]]);
     eq('포장 = 세트 (SET) · 박스 (CT) — 단위끼리 안 더함', [by.PCK.head, by.PCK.rows], [['품목군 \\ 구분', '세트 (SET)', '박스 (CT)'], [['Pencil', '7', '3'], ['합계', '7', '3']]]);
     eq('분류 안 된 품목 = 품목 줄 · 합계 없음 · 고칠 곳 안내', [by.NONE.head, by.NONE.rows, /생산 공정/.test(by.NONE.help)], [['품목', '현재 재고'], [['U-1', '7']], true]);
@@ -237,6 +237,12 @@ const OLD_PIVOTS = [{ id: 'asm', title: '리필 성형 · 조립 · 사출 재�
 
   await sec('14. (1.15.1) 재고 0 인 분류 안 된 품목만 있으면 "분류 안 된 품목" 카드를 보이지 않음 (사용자 "네, 고쳐 줘")', async () => {
     await ev(async () => { const DB = ERP.db; DB.add('items', { code: 'Z-0', name: 'NOTHING', stage: 'WIP', unit: 'PCS', src: 'test' }); await DB.flush(); }); await floor();
+    const pk = await ev(() => { const DB = ERP.db, cl = (x) => JSON.parse(JSON.stringify(x)), I0 = cl(DB.rows('items')), B0 = cl(DB.rows('bom_lines')), L0 = cl(DB.rows('prod_log'));
+      const i = (code, unit, o) => Object.assign({ code, name: code, unit: unit || '' }, o); DB.replace('items', I0.concat([i('Q-R', 'PCS'), i('Q-B', 'PCS'), i('Q-SYS', 'PCS'), i('Q-C', 'PCS'), i('Q-24'), i('Q-BOX'), i('Q-24B'), i('Q-BOX2'), i('Q-H', '', { fkind: 'ASSY' }), i('Q-P', 'PCS')]));
+      DB.replace('prod_log', L0.concat(['Q-R', 'Q-B', 'Q-SYS', 'Q-C'].map(c => ({ date: '2026-12-01', process: 'ASM', code: c, division: 'Mini', ok_qty: 10, ok_ea: 10 }))));
+      DB.replace('bom_lines', B0.concat([['Q-24', 'Q-R'], ['Q-24', 'Q-B'], ['Q-BOX', 'Q-24'], ['Q-24B', 'Q-R'], ['Q-24B', 'Q-C'], ['Q-BOX2', 'Q-24'], ['Q-BOX2', 'Q-24B'], ['Q-C', 'Q-SYS'], ['Q-H', 'Q-C'], ['Q-H', 'Q-R'], ['Q-P', 'Q-SYS'], ['Q-P', 'Q-C']].map(([parent, child]) => ({ parent, child, qty: 1 }))));
+      const f = () => ['Q-R', 'Q-B', 'Q-SYS', 'Q-24', 'Q-BOX', 'Q-BOX2', 'Q-H', 'Q-P'].map(c => { const x = ERP.inv.floorClassOf(c); return [c, x.proc, x.kind]; }); const a = f(); DB.replace('bom_lines', DB.rows('bom_lines').filter(b => b.parent !== 'Q-H')); const b = f(); DB.replace('items', I0); DB.replace('bom_lines', B0); DB.replace('prod_log', L0); return [a.slice(6), b.slice(0, 6)]; });
+    eq('1.18.2: 여러 색 묶음 코드 = 세트 · 그 박스 = 박스 → 안의 색연필은 조립품, 조립품에 들어가는 반조립품은 중간품. 사람이 정한 구분 · 단위 PCS 는 그대로', pk, [[['Q-H', 'ASM', 'ASSY'], ['Q-P', 'ASM', 'ASSY']], [['Q-R', 'ASM', 'ASSY'], ['Q-B', 'ASM', 'ASSY'], ['Q-SYS', 'ASM', 'SUB'], ['Q-24', 'PCK', 'SET'], ['Q-BOX', 'PCK', 'BOX'], ['Q-BOX2', 'PCK', 'BOX']]]);
     eq('Z-0 은 분류 안 됨 · 재고 없음', await ev(() => { const s = ERP.inv.rows().find(x => x.code === 'Z-0'); return [ERP.inv.floorClassOf('Z-0').proc, s ? s.bal : null]; }), ['', 0]);
     eq('카드 = 공정 5개 (빈 "분류 안 된 품목" 카드 없음)', (await cards()).map(x => x.id), ['INJ', 'REF', 'ASM', 'WRP', 'PCK']);
     await ev(async () => { ERP.db.setSetting('floorCards', { NONE: { zero: true } }); await ERP.db.flush(); ERP.render(); }); await settle();

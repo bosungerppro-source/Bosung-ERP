@@ -125,7 +125,7 @@
     { k: 'BARREL', proc: 'INJ', ko: '배럴', vi: 'Barrel' }, { k: 'NOSE', proc: 'INJ', ko: '노즈콘', vi: 'Nose cone' }, { k: 'HOLDER', proc: 'INJ', ko: '홀더', vi: 'Holder' },
     { k: 'SPOON', proc: 'INJ', ko: '스푼', vi: 'Spoon' }, { k: 'PART', proc: 'INJ', ko: '그 밖의 부품', vi: 'Linh kiện khác' },
     { k: 'CORE', proc: 'REF', ko: '심', vi: 'Lõi' },
-    { k: 'ASSY', proc: 'ASM', ko: '조립품', vi: 'Hàng lắp ráp' }, { k: 'SUB', proc: 'ASM', ko: '조립 중간품', vi: 'Lắp ráp trung gian' },
+    { k: 'ASSY', proc: 'ASM', ko: '조립품', vi: 'Hàng lắp ráp' }, { k: 'SUB', proc: 'ASM', ko: '부속품', vi: 'Phụ kiện' },
     { k: 'WRAP', proc: 'WRP', ko: '권취품', vi: 'Hàng quấn giấy' },
     { k: 'SET', proc: 'PCK', ko: '세트', vi: 'Bộ (set)' }, { k: 'BOX', proc: 'PCK', ko: '박스', vi: 'Thùng' }];
   const FK = new Map(INV.FLOOR_KINDS.map(k => [k.k, k]));
@@ -203,13 +203,19 @@
         if (d) { d.multi = false; if (INV.floorLine(it.fline)) d.line = INV.floorLine(it.fline); out.set(code, d); changed++; } });
       if (!changed) break;
     }
+    // 1.18.2 (사용자 2026-12-23 "응, 고쳐줘"): 여러 색 조립품만 묶은 코드 (예: 24색 묶음) 는 조립품이 아니라 세트 — 안의 색연필이 부속품으로 나뉘지 않게.
+    //   BOM 구조로만 정한 품목 (일보 · 공장 자료 · 사람이 정한 것은 그대로) · 단위가 비었을 때만. 그 묶음을 담은 코드는 박스
+    const loose = (code, d) => d.proc === 'ASM' && /^bom_/.test(d.src) && !str((IT.get(code) || {}).unit), kidsOf = (code) => Array.from(new Set(kids.get(code) || []));
+    const packs = []; out.forEach((d, code) => { if (!loose(code, d)) return; const ks = kidsOf(code); if (ks.length > 1 && ks.every(k => { const x = out.get(k); return x && (x.proc === 'ASM' || x.proc === 'WRP'); })) packs.push(code); });
+    if (packs.length) { const ps = new Set(packs), box = []; out.forEach((d, code) => { if (loose(code, d) && kidsOf(code).some(k => ps.has(k))) box.push(code); });   // 묶음을 담은 코드 (묶음 두 개여도) = 박스
+      packs.forEach(code => Object.assign(out.get(code), { proc: 'PCK', kind: 'SET' })); box.forEach(code => Object.assign(out.get(code), { proc: 'PCK', kind: 'BOX' })); }
     // 품목군이 빈 품목은 BOM 부모 · 자식의 품목군으로 채운다 (공정이 먼저 정해진 품목도 — Codex 검토: 이름이 RED 인 세트 = 자식 조립품의 Mini). 묶음 이름 (multi) 은 그대로
     for (let pass = 0; pass < 4; pass++) {
       let changed = 0;
       out.forEach((d, code) => { if (d.line || d.multi) return; const ln = lineOf((pars.get(code) || []).concat(kids.get(code) || []).map(x => out.get(x)).filter(x => x && x.line && !x.multi)); if (ln) { d.line = ln; changed++; } });
       if (!changed) break;
     }
-    // 다른 조립품의 자식인 조립품 = 조립 중간품 (사람이 정한 구분은 그대로)
+    // 다른 조립품의 자식인 조립품 = 부속품 (사람이 정한 구분은 그대로)
     out.forEach((d, code) => { if (d.proc === 'ASM' && d.kind === 'ASSY' && !str((IT.get(code) || {}).fkind) && (pars.get(code) || []).some(p => { const x = out.get(p); return x && x.proc === 'ASM'; })) d.kind = 'SUB'; });
     return out;
   });
