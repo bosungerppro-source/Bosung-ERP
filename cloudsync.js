@@ -72,7 +72,8 @@ function mergeFirst(local, cloud, nat) {
   const kf = (r) => keys.map(k => String(r[k] === undefined || r[k] === null ? '' : r[k]).trim().toLowerCase()).join('\u0001');
   const kset = keys ? new Set(cloud.map(kf)) : null;
   const add = local.filter(r => !r._ex && !ids.has(r._id) && !fps.has(fp(r)) && !(kset && kset.has(kf(r))));
-  return { rows: cloud.concat(add), added: add.length };
+  const rows = MG.foremanFirst(MG.latestUp(cloud.concat(add)), new Map()), left = new Set(rows);   // 1.18.1: 같은 반장 일보는 나중에 올린 것만
+  return { rows, added: add.filter(r => left.has(r)).length, less: cloud.some(r => !left.has(r)) };
 }
 
 const fail = (code, detail) => Object.assign(new Error(code + (detail ? ': ' + detail : '')), { code, detail: detail || '' });
@@ -432,7 +433,7 @@ function create(o) {
       const m = mergeFirst(local, rem ? rem.rows : [], nat[n]);
       const lv = sameRows(m.rows, local) ? store.ver(n) : store.writeTable(n, m.rows);
       const R = rem ? rem.v : 0;
-      if (m.added) { items.push({ n, base: R, rows: m.rows, lv, newBase: sigMap(m.rows) }); res.added += m.added; }
+      if (m.added || m.less) { items.push({ n, base: R, rows: m.rows, lv, newBase: sigMap(m.rows) }); res.added += m.added; }
       else { st.t[n] = { cv: R, lv }; writeBase(n, sigMap(m.rows)); }
       res.tables++; res.rows += m.rows.length;
     }

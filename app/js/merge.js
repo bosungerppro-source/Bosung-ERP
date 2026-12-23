@@ -30,6 +30,31 @@
   }
   /** _id (글자) → 지문. 기준 (base) 을 만든다 — 파일 (JSON) 에 둬도 키가 같게 늘 글자 */
   const sigMap = (rows, sigOf) => { const s = sigOf || sig; const m = new Map(); rows.forEach(r => m.set(String(r._id), s(r))); return m; };
+  // ---- 1.18.1: 반장 일보 묶음 (사용자 2026-12-23 "직원들이 같은 날짜를 수량만 수정해서 다시 업로드하면 덮어씌울수있게 … 수량중복되서 입력되지 않게")
+  const norm = (s) => String(s === null || s === undefined ? '' : s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').normalize('NFC').replace(/đ/g, 'd').replace(/Đ/g, 'D').toLowerCase().replace(/[^a-z0-9가-힣]+/g, '');
+  /** 반장 일보 하나 = 날짜 · 공정 · (포장이면 박스 포장 PK 인지) · 작업장 */
+  const placeKey = (r) => r.date + '|' + r.process + '|' + (r.process === 'PCK' && r.machine === 'PK' ? 'PK' : '') + '|' + norm(r.workplace);
+  const upKey = (r) => hash(placeKey(r)).toString(36);
+  /** 올린 묶음 표시 _up = 시각(36진 9자리) + 아무 글자 2 + '.' + 일보 지문 (+ '.' + 같이 비운 박스 포장의 지문). 이미 있는 묶음보다 늘 뒤가 되게 한다 (PC 시계가 달라도) */
+  function upStamp(rows, now) {
+    let t = now || Date.now(); rows.forEach(r => { if (r._up) { const x = parseInt(String(r._up).slice(0, 9), 36); if (x >= t && x < t + 864e5 * 366) t = x + 1; } });
+    const s = t.toString(36).padStart(9, '0') + Math.floor(Math.random() * 1296).toString(36).padStart(2, '0'); return (r, box) => s + '.' + upKey(r) + (box ? '.' + upKey({ date: r.date, process: 'PCK', machine: 'PK', workplace: r.workplace }) : '');
+  }
+  /** 되돌리기: 되살아난 반장 일보 줄은 지금 올린 것으로 본다 (다른 PC 가 되돌린 줄을 고쳤어도 되살린 일보가 남게). now = 지금 줄, back = 되살릴 줄 */
+  function restamp(now, back) { const have = new Set(now.map(r => String(r._id))); const up = upStamp(now.concat(back)); return back.map(r => (r.source === 'foreman' && !have.has(String(r._id)) ? Object.assign({}, r, { _up: up(r, !!String(r._up || '').split('.')[2]) }) : r)); }
+  /** 두 PC 가 같은 일보를 따로 올려 둘 다 남으면 나중에 올린 것만. 표시가 없는 예전 줄 · 날짜나 작업장을 손으로 옮긴 줄은 건드리지 않는다 */
+  function latestUp(rows) {
+    const last = new Map(), k = new Map(); let two = false;
+    rows.forEach(r => { if (!r || !r._up) return; const p = String(r._up).split('.'); if (p[1] !== upKey(r)) return; k.set(r, p); p.slice(1).forEach(key => { const o = last.get(key); if (o === undefined) last.set(key, p[0]); else if (o !== p[0]) { two = true; if (p[0] > o) last.set(key, p[0]); } }); });
+    return two ? rows.filter(r => { const p = k.get(r); return !p || last.get(p[1]) === p[0]; }) : rows;
+  }
+  /** 한 PC 가 반장 일보를, 다른 PC 가 생산관리 파일 (누적 이력) 을 같은 날 따로 올린 경우: 반장 일보가 우선 — 이번에 새로 들어온 이력 줄만 뺀다 (맞춘 적 있는 줄은 그대로) */
+  const dayKey = (r) => r.date + '|' + r.process + (r.process === 'PCK' && norm(r.division) === 'glass' ? '|Glass' : '');
+  function foremanFirst(rows, base) {
+    const fresh = (r) => base.get(String(r._id)) === undefined; const older = (r) => r && (r.source === 'history' || r.source === 'daily-report' || r.source === 'template') && fresh(r);
+    if (!rows.some(older)) return rows;
+    const days = new Set(rows.filter(r => r && r._up && r.source === 'foreman' && String(r._up).split('.')[1] === upKey(r)).map(dayKey)); return days.size ? rows.filter(r => !(older(r) && days.has(dayKey(r)))) : rows;
+  }
   /** base = 마지막으로 맞춘 행 지문 (_id → 지문), local = 이 PC, remote = 다른 쪽 (서버 · 구글).
       한쪽만 바꾼 행은 바꾼 쪽, 둘 다 고친 행은 이 PC 내용 (conflicts), 한쪽이 지우고 다른 쪽이 고친 행은 고친 행을 남긴다.
       양쪽에 새로 생긴 같은 _id 는 이 PC 내용 (저장 답을 못 받은 경우 등 — 동시에 고친 증거가 없어 겹침으로 세지 않음).
@@ -59,7 +84,7 @@
       if (s(l) !== b) { conflicts++; out.push(l); return; }              // 다른 쪽은 지웠는데 이 PC 가 고침 → 남김
       changed++;                                                         // 다른 쪽이 지움
     });
-    return { rows: out, conflicts, changed };
+    return { rows: foremanFirst(latestUp(out), base), conflicts, changed };
   }
-  return { hash, sig, ensureIds, sigMap, merge3 };
+  return { hash, sig, ensureIds, sigMap, merge3, norm, placeKey, upStamp, latestUp, foremanFirst, restamp };
 });

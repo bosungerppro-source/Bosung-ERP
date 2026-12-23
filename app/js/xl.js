@@ -43,7 +43,7 @@
     const buf = await file.arrayBuffer();
     return XL.readBuf(new Uint8Array(buf));
   };
-  const norm = (s) => String(s === null || s === undefined ? '' : s).normalize('NFD').replace(/[̀-ͯ]/g, '').normalize('NFC').replace(/đ/g, 'd').replace(/Đ/g, 'D').toLowerCase().replace(/[^a-z0-9가-힣]+/g, '');
+  const norm = ERP.merge.norm;
   XL.norm = norm;
   /** 파일 이름 속 날짜: 2026-10-08 · 08-10-2026 · 08.10.26 (일-월-년) → ISO, 없으면 null */
   XL.fileDate = function (name) {
@@ -611,9 +611,13 @@
   // 포장은 반장이 둘이다: 포장 일보 (BÁO CÁO ĐG) 와 종이 권취 일보의 박스 포장 (Glass) — 서로 지우지 않게 나눈다
   const dayProc = XL.dayProc = (r) => r.date + '|' + r.process + (r.process === 'PCK' && /^glass$/i.test(ERP.normDiv(r.division) || '') ? '|Glass' : '');
   // 반장 일보끼리: 포장 일보와 권취 파일의 박스 포장 (설비 PK) 은 품목군이 아니라 어느 파일인지로 가른다 (포장 일보에도 Glass 수주가 있을 수 있음)
-  const placeKey = (r) => r.date + '|' + r.process + '|' + (r.process === 'PCK' && r.machine === 'PK' ? 'PK' : '') + '|' + norm(r.workplace);
+  const placeKey = ERP.merge.placeKey;   // 1.18.1: 합치기 (merge.js) 와 같은 규칙
+  /** 이 작업이 바꾸는 반장 일보들. 권취 파일에 박스 포장 표가 있는데 줄이 없으면 (0 으로 고침) 그날 박스 포장도 비운다 */
+  const foremanPlaces = (rows, job) => { const f = rows.filter(r => r.source === 'foreman'); const ks = new Set(f.map(placeKey)); if (job && job.emptyBox) f.forEach(r => ks.add(placeKey({ date: r.date, process: 'PCK', machine: 'PK', workplace: r.workplace }))); return ks; };
+  /** 같은 날 · 공정인데 작업장 칸만 다른 반장 일보 → 작업장 이름들 (고친 파일이면 바뀌지 않고 더해지므로 미리보기에서 알림) */
+  XL.foremanOther = (rows) => { const f = (rows || []).filter(r => r.source === 'foreman'); if (!f.length || !ERP.db) return []; const ks = new Set(f.map(placeKey)), head = (r) => placeKey(r).split('|').slice(0, 3).join('|'), hs = new Set(f.map(head)); const o = new Set(); ERP.db.rows('prod_log').forEach(r => { if (r.source === 'foreman' && hs.has(head(r)) && !ks.has(placeKey(r))) o.add(r.workplace || L('(빈칸)', '(trống)')); }); return Array.from(o); };
   /** 같은 날 · 공정 · 작업장에 이미 있는 반장 일보 → { n, qty } (다시 올리면 바뀜 — 날짜를 잘못 적은 다른 날 파일인지 미리보기에서 알림) */
-  XL.foremanPrev = (rows) => { const ks = new Set((rows || []).filter(r => r.source === 'foreman').map(placeKey)); const o = { n: 0, qty: 0 }; if (ks.size) ERP.db.rows('prod_log').forEach(r => { if (r.source === 'foreman' && ks.has(placeKey(r))) { o.n++; o.qty += +r.ok_qty || 0; } }); return o; };
+  XL.foremanPrev = (rows, job) => { const ks = foremanPlaces(rows || [], job); const o = { n: 0, qty: 0 }; if (ks.size) ERP.db.rows('prod_log').forEach(r => { if (r.source === 'foreman' && ks.has(placeKey(r))) { o.n++; o.qty += +r.ok_qty || 0; } }); return o; };
   /** 함께 올린 서로 다른 파일이 같은 날 · 공정 · 작업장이면 그 목록 (뒤 파일이 앞 파일을 지우므로 반영하지 않는다) */
   XL.foremanClash = (jobs) => { const at = new Map(), out = []; jobs.forEach(j => { new Set(j.rows.filter(r => r.source === 'foreman').map(placeKey)).forEach(k => { const e = at.get(k); if (e && e !== j) out.push([k.split('|')[0], ERP.procName(k.split('|')[1]), e.file || e.sheet, j.file || j.sheet]); else at.set(k, j); }); }); return out; };
   /** 반장 일보가 이미 있는 날짜 · 공정과 겹치는 누적 이력 줄 수 (미리보기 안내 · 반영에서 건너뜀) */
@@ -725,14 +729,15 @@
       if (ng === null) noNg++; if (ng >= q / 2) big.push((val0(S(r, c.no)) || '') + ' ' + (code || name) + ' ' + ERP.fmt.n(ng) + ' / ' + ERP.fmt.n(q));
       const ok = Math.max(0, q - (ng || 0)); w.push({ machine: 'WR', machine_no: val0(S(r, c.no)), code, item, name, division: 'Glass', po_no: val0(S(r, c.po)), plan_qty: q, ok_qty: ok, ok_ea: ok, ng_qty: ng });
     }
+    let oddBox = 0;   // 수량은 있는데 읽지 못한 박스 줄 — 있으면 '박스 0' 으로 보지 않는다
     if (B) for (let i = B.i + 2; i < M.length; i++) {
-      const r = M[i], c = B.at; const ct = N(S(r, c.ct)), set = N(S(r, c.set)), ea = N(S(r, c.ea)), code = codeOf(S(r, c.code)), name = val0(S(r, c.name)); if (!(ct > 0 || ea > 0) || (!code && !name)) continue;
+      const r = M[i], c = B.at; const ct = N(S(r, c.ct)), set = N(S(r, c.set)), ea = N(S(r, c.ea)), code = codeOf(S(r, c.code)), name = val0(S(r, c.name)); if (!(ct > 0 || ea > 0) || (!code && !name)) { if (ct > 0 || ea > 0 || set > 0) oddBox++; continue; }
       if (!code) noBox.push(name); else if (IT.size && !IT.get(code)) noItem.add(code); if (set === null) bulk.push(name || code);
       p.push({ machine: 'PK', machine_no: val0(S(r, c.no)), code, name, division: 'Glass', po_no: val0(S(r, c.po)), ok_ct: ct, ok_qty: set || 0, ok_ea: ea || 0, unit: 'set' });
     }
     const none = noItem.size ? L('ERP 품목에 없는 코드: ', 'Mã chưa có trong ERP: ') + Array.from(noItem).join(', ') : '';
     const out = foremanJob(M, ctx, 'WRP', w, [byName.size ? L('품목에 없는 코드는 색 이름으로 재고에 연결: ', 'Mã chưa có — nối tồn kho theo tên màu: ') + Array.from(byName).map(x => x.join(' → ')).join(', ') : '', none,
-      big.length ? L('⚠ NG 가 생산수량의 절반 이상인 줄 (적은 숫자를 확인하세요): ', '⚠ Dòng NG từ một nửa sản lượng (hãy kiểm tra số): ') + big.join(', ') : '', noNg ? L('NG 칸이 빈 줄 ' + noNg + '개', noNg + ' dòng chưa ghi NG') : ''].filter(Boolean));
+      big.length ? L('⚠ NG 가 생산수량의 절반 이상인 줄 (적은 숫자를 확인하세요): ', '⚠ Dòng NG từ một nửa sản lượng (hãy kiểm tra số): ') + big.join(', ') : '', noNg ? L('NG 칸이 빈 줄 ' + noNg + '개', noNg + ' dòng chưa ghi NG') : ''].filter(Boolean)); if (B && !p.length && !oddBox) out[0].emptyBox = true;
     return p.length ? out.concat(foremanJob(M, ctx, 'PCK', p, [L('박스 포장', 'Đóng thùng'), noBox.length ? L('품번이 빈 줄: ', 'Dòng thiếu mã hàng: ') + noBox.join(', ') : '', bulk.length ? L('set 가 숫자가 아닌 줄 (박스 · ea 만 넣음): ', 'Dòng set không phải số (chỉ nhập thùng · ea): ') + bulk.join(', ') : ''].filter(Boolean))) : out;
   });
 
@@ -998,7 +1003,8 @@
       const key = (r) => [r.date, r.process, r.source, r.shift || 'D'].join('|');
       const ks = new Map(); add.forEach(r => { const k = key(r); let w = ks.get(k); if (!w) ks.set(k, w = new Set()); w.add(norm(r.workplace)); });
       const n0 = DB.rows(t).length;
-      const fk = new Set(add.filter(r => r.source === 'foreman').map(placeKey));   // 반장 일보: 포장 일보와 박스 포장 (Glass) 은 작업장 칸이 비어도 서로 지우지 않는다
+      const fk = foremanPlaces(add, job); if (fk.size) { const up = ERP.merge.upStamp(DB.rows(t)); add = add.map(r => (r.source === 'foreman' ? Object.assign({}, r, { _up: up(r, job.emptyBox) }) : r)); }   // 1.18.1: 올린 묶음 표시 (다른 PC 와 합칠 때 나중 것만)
+        // 반장 일보: 포장 일보와 박스 포장 (Glass) 은 작업장 칸이 비어도 서로 지우지 않는다
       DB.t[t] = DB.rows(t).filter(r => { if (r.source === 'foreman') return !fk.has(placeKey(r)); const w = ks.get(key(r)); if (!w) return true; const wp = norm(r.workplace); return !(w.has(wp) || !wp); });   // 작업장이 없는 예전(1.2.0) 행은 같은 일보로 본다
       res.removed += n0 - DB.t[t].length;
       DB.addMany(t, add); res.added = add.length;

@@ -122,6 +122,36 @@ const asmBook = (d1, day, d2, night) => book([['Sheet1', XLSX.utils.aoa_to_sheet
     eq('예전 모양 일보도 덮거나 더하지 않음', (await log('2026-12-17', 'PCK')).map(r => r.code), ['52-0001-A-001']);
   });
 
+  await sec('4-1. 같은 날짜를 수량만 고쳐 다시 올리면 바뀜 (1.18.1, 사용자 2026-12-23) · 두 PC 가 따로 올려도 하나만', async () => {
+    await setLog([]); const q = async (d) => (await log(d || '2026-12-17', 'PCK')).map(r => [r.code, r.ok_qty]); const P1b = P1.slice(); P1b[7] = 1100;
+    await put(pckBook('2026-12-17', [P1, P2]), 'a.xlsx'); await put(pckBook('2026-12-17', [P1b, P2]), 'a (2).xlsx');
+    eq('수량을 고친 파일 → 고친 수량만', await q(), [['52-0001-A-001', 1100], ['52-0002-A-001', 300]]);
+    await put(pckBook('2026-12-17', [P1b]), 'b.xlsx'); eq('뺀 줄은 없어짐', await q(), [['52-0001-A-001', 1100]]);
+    await put(pckBook('2026-12-18', [P1]), 'c.xlsx'); eq('다른 날은 그대로 · 따로', [await q(), await q('2026-12-18')], [[['52-0001-A-001', 1100]], [['52-0001-A-001', 1000]]]);
+    const r = await ev((bs) => { const DB = ERP.db, sig = DB._sigOf, cl = (x) => JSON.parse(JSON.stringify(x)); const up = (b, start) => { DB.replace('prod_log', cl(start)); ERP.xl.analyze(XLSX.read(b, { type: 'base64', cellNF: true }), { file: 'x.xlsx' }).filter(j => j.include).forEach(j => ERP.xl.apply(j)); return cl(DB.rows('prod_log')); };
+      const start = [{ _id: 'h1', date: '2026-12-17', process: 'PCK', source: 'history', code: 'H', ok_qty: 1 }, { _id: 'm1', date: '2026-12-17', process: 'PCK', source: 'manual', code: 'HAND', ok_qty: 2 }]; const base = () => new Map(start.map(x => [x._id, sig(x)]));
+      const real = Date.now; let t = real(); Date.now = () => t; const one = up(bs[0], start); t += 60000; const two = up(bs[1], start); t -= 3600000; const late = up(bs[0], two); Date.now = real;
+      const f = (x) => x.map(y => [y.code, y.ok_qty]).sort(); const mg = (b, l, m) => DB._merge3(b, cl(l), cl(m)).rows;
+      const hist = [{ _id: 'n1', date: '2026-12-17', process: 'PCK', source: 'history', code: 'NEW', ok_qty: 9 }, { _id: 'n2', date: '2026-12-19', process: 'PCK', source: 'history', code: 'NEW', ok_qty: 9 }];
+      const edited = cl(one); edited.find(x => x.source === 'foreman').remark = '메모'; const moved = cl(one).filter(x => x.source === 'foreman').map(x => Object.assign(x, { date: '2026-12-20' }));
+      const noUp = [{ _id: 'o1', date: '2026-12-17', process: 'PCK', source: 'foreman', workplace: two[1].workplace, code: 'OLD', ok_qty: 5 }];
+      const out = { raw: one.concat(two).filter(x => x.source === 'foreman').length, ab: f(mg(base(), one, two)), ba: f(mg(base(), two, one)), late: f(late), lateWins: f(mg(base(), late, two)),
+        hist: f(mg(base(), one, start.concat(hist))), histBack: f(mg(base(), start.concat(hist), one)), keepBase: f(mg(base(), one, one.concat(start[0]))), edited: f(mg(new Map(one.map(x => [x._id, sig(x)])), edited, two)), moved: f(mg(new Map(), moved, two.filter(x => x.source === 'foreman'))), noUp: f(mg(new Map(), noUp, two.filter(x => x.source === 'foreman'))) };
+      DB.replace('prod_log', []); return out; }, [P1, P1b].map(p => XLSX.write(pckBook('2026-12-17', [p]), { type: 'base64', bookType: 'xlsx' })));
+    const H = ['HAND', 2], N = ['52-0001-A-001', 1100], O = ['52-0001-A-001', 1000];
+    eq('두 PC 가 따로 올림: 어느 쪽에서 합쳐도 나중 것만, 손으로 넣은 줄은 그대로', [r.raw, r.ab, r.ba], [2, [N, H], [N, H]]);
+    eq('시계가 1시간 늦은 PC 도 본 뒤에 올리면 그것이 나중', [r.late, r.lateWins], [[O, H], [O, H]]);
+    eq('생산관리 파일을 다른 PC 가 같은 때 올림: 그날은 반장만, 다른 날 이력은 그대로', [r.hist, r.histBack], [[O, H, ['NEW', 9]], [O, H, ['NEW', 9]]]);
+    eq('한 PC 가 예전 줄에 메모, 다른 PC 가 다시 올림 → 두 번 남지 않음', r.edited, [N, H]);
+    eq('날짜를 손으로 옮긴 줄 · 표시가 없는 예전 줄은 지우지 않음', [r.moved.length, r.noUp.length], [2, 2]);
+    const u = await ev(() => { const G = ERP.merge, sig = ERP.db._sigOf, cl = (x) => JSON.parse(JSON.stringify(x)); const mk = (id, t, p, box, q) => { const r = { _id: id, date: '2026-12-17', process: p, source: 'foreman', workplace: 'A', machine: p === 'PCK' ? 'PK' : 'WR', ok_qty: q || 1 }; return Object.assign(r, { _up: G.upStamp([], t)(r, box) }); };
+      const T0 = 1.8e12, base = (a) => new Map(a.map(x => [x._id, sig(x)])), ids = (m) => m.rows.map(r => r._id).sort(); const o1 = mk('o1', T0, 'WRP'), o2 = Object.assign({}, o1, { _id: 'o2' }), n1 = mk('n1', T0 + 9, 'WRP'), n2 = Object.assign({}, n1, { _id: 'n2' });
+      const back = G.restamp([n1, n2], cl([o1, o2])); const h = { _id: 'h', source: 'history', date: '2026-12-18', process: 'WRP', workplace: 'B' };
+      return [ids(G.merge3(base([n1, n2]), back, [Object.assign({}, n1, { remark: '메모' }), n2])), ids(G.merge3(new Map(), [mk('w1', T0, 'WRP'), mk('pk', T0, 'PCK')], [mk('w2', T0 + 5, 'WRP', true)])), ids(G.merge3(new Map(), [mk('w1', T0 + 5, 'WRP'), mk('pk', T0 + 5, 'PCK')], [mk('w2', T0, 'WRP', true)])), ids(G.merge3(new Map(), [Object.assign({}, o1, { date: '2026-12-18' })], [h]))]; });
+    eq('되돌린 일보가 남음 (다른 PC 가 메모를 고쳤어도) · 다른 PC 의 박스 포장도 0 으로 · 나중에 올린 박스는 남음 · 손으로 옮긴 줄은 이력을 지우지 않음', u, [['o1', 'o2'], ['w2'], ['pk', 'w1'], ['h', 'o1']]);
+    await put(pckBook('2026-12-17', [P1]), 'a.xlsx'); eq('작업장 이름이 다르면 알림', await ev(() => { const x = ERP.db.rows('prod_log')[0]; return [ERP.xl.foremanOther([x]).length, ERP.xl.foremanOther([Object.assign({}, x, { workplace: 'Khác' })])[0] === x.workplace]; }), [0, true]);
+  });
+
   await sec('4-2. 종이 권취: WR = 권취 (양품 = 생산수량 − NG) · PK = 박스 포장 (CT · set · ea)', async () => {
     const wbk = (date, wr, pk) => book([['Sheet1', XLSX.utils.aoa_to_sheet([['BOSUNG VINA'], ['BÁO CÁO SẢN XUẤT HÀNG NGÀY'], ['Bộ phận/Section: Quấn giấy'], ['1. 작업장명 \r\n Tên công đoạn', null, null, '  Paper wrapped pencils  \r\nQuấn giấy bọc bút chì', null, '2. 생산일자   Ngày sản xuất', date],
       ['MC', 'MC No.', 'Color code', 'Color name', 'PO No.', "Product Q'ty", "NG Q'ty", 'DAY/NIGHT'], ['Tên thiết bị', 'Mã thiết bị', 'Mã màu', 'Tên màu', 'Số PO', 'Sản lượng (ea)', 'Hàng lỗi', 'Ca']].concat(wr, [[null, null, null, 0], [], ['MC', 'MC No.', 'Product Code', 'Products Color', 'PO No.', 'PO Qty (CT)', 'Packed Qty\r\n(CT)', 'Product Qty'], [' Tên thiết bị', 'Mã thiết bị', 'Mã hàng', 'Sản phẩm', 'Số PO', 'Số lượng PO(CT)', 'Số lượng đã đóng', 'Sản lượng (CT)', 'Sản lượng (set)', 'Sản lượng (ea)']], pk, [[null, null, null, 0, null, null, null, null, 0, 0]]))], ['Sheet3', XLSX.utils.aoa_to_sheet([['AAA', 'AAA - CARTON', '[Nguyên vật liệu phụ]']])]]);
@@ -132,6 +162,10 @@ const asmBook = (d1, day, d2, night) => book([['Sheet1', XLSX.utils.aoa_to_sheet
     eq('작업 둘 (권취 · 박스 포장)', j.map(x => [x.id, x.date, x.rows[0].process]), [['foreman-wrp', '2026-12-17', 'WRP'], ['foreman-wrp', '2026-12-17', 'PCK']]);
     eq('권취 줄', j[0].rows.map(x => pickK(x, ['machine_no', 'code', 'item', 'name', 'po_no', 'plan_qty', 'ok_qty', 'ng_qty', 'division', 'shift'])), [['1', 'PC001', null, 'White', 'EX1-3', 4500, 4290, 210, 'Glass', 'D'], ['1', 'PC001', null, 'White', 'EX1-3', 4300, 4050, 250, 'Glass', 'D'], ['9', 'P012', 'PC012', 'Black', 'EX1-3', 5400, 5100, 300, 'Glass', 'D'], ['5', 'PC016', null, 'Gray', 'EX1-3', 5000, 5000, null, 'Glass', 'D'], ['6', 'PC001', null, 'White', 'EX1-3', 5000, 0, 5000, 'Glass', 'D']]);
     ok('안내: 색 이름으로 연결 · 큰 NG', /P012 → PC012/.test(j[0].note) && /5,000 \/ 5,000/.test(j[0].note), j[0].note);
+    { const keep = await ev(() => JSON.parse(JSON.stringify(ERP.db.rows('prod_log')))); await setLog([]); const n = async () => [(await log('2026-12-17', 'WRP')).length > 0, (await log('2026-12-17', 'PCK')).map(r => r.code).sort()];
+      await put(pckBook('2026-12-17', [P1]), 'p.xlsx'); await put(wbk('17-12-2026', WR, PK), 'w.xlsx'); const a = await n(); await put(wbk('17-12-2026', WR, PK.map(x => x.slice(0, 5).concat([0, 0, 0, 0, 0]))), 'w.xlsx'); const b = await n();
+      eq('박스 포장을 0 으로 고쳐 다시 올리면 예전 박스 포장이 없어짐 · 포장 일보는 그대로 (1.18.1)', [a, b], [[true, ['52-0001-A-001', 'EXBK', 'EXRD']], [true, ['52-0001-A-001']]]);
+      await put(wbk('17-12-2026', WR, PK), 'w.xlsx'); await put(wbk('17-12-2026', WR, PK.map(x => x.slice(0, 5).concat([0, 0, null, 5184, null]))), 'w.xlsx'); eq('박스 줄을 읽지 못한 것이면 예전 박스 포장을 지우지 않음', (await n())[1], ['52-0001-A-001', 'EXBK', 'EXRD']); await setLog(keep); }
     ok('품목에 없는 코드를 알림 (조립)', /BM01033/.test((await read(asmBook('2026-12-17', DAY, '2026-12-17', NIGHT), 'a.xlsx')).find(x => x.id === 'foreman-asm').note));
     eq('박스 포장 줄 (BULK 는 set 없이)', j[1].rows.map(x => pickK(x, ['code', 'po_no', 'ok_ct', 'ok_qty', 'ok_ea', 'ng_qty'])), [['EXBK', 'EX1-3', 36, 5184, 62208, null], ['EXRD', 'EX1-3', 3, 0, 6840, null]]);
     eq('못 읽는 날짜 (01-12026) 는 파일 이름에서', (await read(wbk('01-12026', WR, PK), 'Báo cáo Quấn giấy01-12-2026.xlsx'))[0].date, '2026-12-01');

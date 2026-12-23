@@ -317,6 +317,7 @@ async function ownerData(S) {
       [{ _id: 'c1', code: 'A-1', name: '빨강 (구글)' }, { _id: 'c2', code: 'A-2', name: '파랑' }], { k: ['code'], multi: false });
     eq('처음 합치기: 구글 그대로 + 이 PC 에서만 입력한 행 (같은 코드 · 같은 id · 예시 행 뺌)', f.rows.map(r => r._id), ['c1', 'c2', 'L2']);
     const f2 = CS.mergeFirst([{ _id: 'L1', po_no: 'P', item_no: 'I', sets: 1 }, { _id: 'L2', po_no: 'P', item_no: 'I', sets: 2 }], [{ _id: 'c1', po_no: 'P', item_no: 'I', sets: 1 }], { k: ['po_no', 'item_no'], multi: true });
+    { const G = require(path.join(ROOT, 'app', 'js', 'merge.js')); const u = (id, t) => { const r = { _id: id, date: '2026-12-17', process: 'PCK', source: 'foreman' }; return Object.assign(r, { _up: G.upStamp([], t)(r) }); }; const m1 = CS.mergeFirst([], [u('a', 1.8e12), u('b', 1.8e12 + 1)], null); eq('처음 합치기: 구글에 같은 반장 일보가 둘이면 나중 것만 남기고 구글에도 보냄 (1.18.1)', [m1.rows.map(r => r._id), m1.added, m1.less], [['b'], 0, true]); const h = { _id: 'h', date: '2026-12-17', process: 'PCK', source: 'history' }, h2 = Object.assign({}, h, { _id: 'h2', date: '2026-12-16' }); eq('처음 합치기: 반장 일보가 있는 날의 이력은 빼고 다른 날은 그대로', [CS.mergeFirst([u('a', 1.8e12)], [h, h2], null).rows.map(r => r._id), CS.mergeFirst([h, h2], [u('a', 1.8e12)], null).rows.map(r => r._id)], [['h2', 'a'], ['a', 'h2']]); }
     eq('반복되는 표(PO 줄)는 내용이 같을 때만 같은 행', f2.rows.map(r => r._id), ['c1', 'L2']);
   });
 
@@ -648,7 +649,7 @@ async function ownerData(S) {
     ok('ERP 창을 닫기 · 업데이트 설치 · 사내망 재시작 전에 구글로 보냄 (flushAll → cloud.flush)', /async function flushAll\(\)/.test(main) && /info\.cloud\.flush\(15000\)/.test(main) && /beforeInstall: \(\) => flushAll\(\)/.test(main) && /flushAll\(\)\.then\(/.test(main) && /await flushAll\(\); app\.relaunch\(\)/.test(main));
     ok('Windows 자동 업데이트 시험이 cloudsync.js 바뀜에도 돎', /- 'cloudsync\.js'/.test(fs.readFileSync(path.join(ROOT, '.github', 'workflows', 'update-test.yml'), 'utf8')));
     const core = fs.readFileSync(path.join(ROOT, 'app', 'js', 'core.js'), 'utf8'), nsi = fs.readFileSync(path.join(ROOT, 'build', 'installer.nsi'), 'utf8');
-    eq('버전 1.18.0 (package · 화면 · 설치 프로그램)', [pkg.version, (core.match(/v: '([\d.]+)'/) || [])[1], (nsi.match(/!define VERSION "([\d.]+)"/) || [])[1], /-DVERSION=1\.18\.0 /.test(pkg.scripts.dist)], ['1.18.0', '1.18.0', '1.18.0', true]);
+    eq('버전 1.18.1 (package · 화면 · 설치 프로그램)', [pkg.version, (core.match(/v: '([\d.]+)'/) || [])[1], (nsi.match(/!define VERSION "([\d.]+)"/) || [])[1], /-DVERSION=1\.18\.1 /.test(pkg.scripts.dist)], ['1.18.1', '1.18.1', '1.18.1', true]);
     ok('index.html 에 cloud.js', /<script src="js\/cloud\.js"><\/script>/.test(fs.readFileSync(path.join(ROOT, 'app', 'index.html'), 'utf8')));
   });
 
