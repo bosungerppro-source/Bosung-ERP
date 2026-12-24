@@ -137,16 +137,23 @@
       return ERP.kpi(L('생산 반영 (재고)', 'Cập nhật SX vào tồn'), F.n(d.prod), L('건 입고', 'dòng nhập'), issues ? 'warn' : 'ok', issues ? L('해결할 항목 ' + issues, 'Cần xử lý ' + issues) : L('정상', 'Tốt'), L('부품·원료 차감 ', 'Trừ linh kiện ') + F.n(d.use) + L('건', ' dòng')); } });
 
   // ===== production
-  reg('procs', { ko: '공정별 실적', vi: 'Kết quả theo công đoạn', dko: '공정마다 기준일 생산량 · 최근 평균 대비 · 설비 (가동 / 전체)', dvi: 'Sản lượng từng công đoạn · máy chạy / tổng', cat: 'prod', w: 4, sizes: [2, 3, 4],
+  // 1.18.4 (사용자 2026-12-24 "공정별 실적을 월평균수량으로 … 오늘 23일이면 21입력까지해서 평균으로 … 자료입력이 늦게되니까"): 그 달 1일 ~ 오늘 − 2일 의 하루 평균.
+  //   나누는 수 = 그 공정의 일보가 있는 날 수 (쉬는 날 · 아직 안 들어온 날은 세지 않음). 기준일을 그보다 앞으로 고르면 기준일까지. 달 첫 이틀은 지난달 평균
+  ERP.procAvgRange = (ref, today) => { const cap = F.addDays(today || F.today(), -2); const lim = ref < cap ? ref : cap; const last = C.latestProdDate(lim); const to = last <= lim && last.slice(0, 7) < lim.slice(0, 7) ? last : lim; return { from: to.slice(0, 8) + '01', to }; };
+  /** 하루 평균 { days, val (공정 단위), mach (하루 평균 가동 설비) } */
+  ERP.procAvg = (p, from, to) => { const by = new Map(); C.rowsBetween(from, to, p.id).forEach(r => { let a = by.get(r.date); if (!a) by.set(r.date, a = []); a.push(r); }); let v = 0, m = 0, n = 0, mn = 0;   // 설비 = 설비 번호가 적힌 날만 (예전 이력은 번호가 없음)
+    by.forEach(rows => { const a = C.agg(rows), x = valOf(p, a); if (!(x > 0)) return; n++; v += x; if (a.machines.size) { mn++; m += a.machines.size; } }); return { days: n, val: n ? v / n : 0, mach: mn ? m / mn : 0 }; };
+  reg('procs', { ko: '공정별 실적 (월평균)', vi: 'Kết quả theo công đoạn (TB tháng)', dko: '공정마다 이번 달 하루 평균 생산량 (1일 ~ 2일 전, 일보가 있는 날만) · 지난달 평균 대비 · 설비 (하루 평균 가동 / 전체)', dvi: 'Sản lượng TB/ngày trong tháng (đến 2 ngày trước, chỉ ngày có báo cáo) · so với tháng trước · máy chạy / tổng', cat: 'prod', w: 4, sizes: [2, 3, 4],
     render(ctx) {
-      return box(L('공정별 실적 · ', 'Kết quả theo công đoạn · ') + ctx.ref + ' (' + F.dow(ctx.ref) + ')', null, h('div', { class: 'cards6' }, ERP.dashProcs().map(p => {
-        const a = ctx.byProc[p.id] || C.agg([]); const av = ctx.avg[p.id]; const run = ctx.machRun(p.id); const tot = Math.max(ctx.machTotal(p.id), run);
+      const g = ERP.procAvgRange(ctx.ref, ctx.today), lm = lastMonth(g.to);
+      return box(L('공정별 실적 · 하루 평균 · ', 'Kết quả theo công đoạn · TB/ngày · ') + g.from + ' ~ ' + g.to.slice(5), null, h('div', { class: 'cards6' }, ERP.dashProcs().map(p => {
+        const a = ERP.procAvg(p, g.from, g.to), b = ERP.procAvg(p, lm.from, lm.to); const run = Math.round(a.mach), tot = Math.max(ctx.machTotal(p.id), run);
         return h('div', { class: 'card stage', style: { borderTop: '3px solid ' + p.color } },
-          h('div', { class: 't' }, h('b', L(p.ko, p.vi)), ERP.chip(a.n ? 'ok' : 'neutral', a.n ? L('기록 있음', 'Có dữ liệu') : L('기록 없음', 'Chưa có'))),
-          h('div', { class: 'kpi-val' }, h('span', { class: 'v' }, F.n(valOf(p, a))), h('span', { class: 'u' }, unitOf(p))),
-          ERP.bar(av ? Math.min(100, a.ea / av * 100) : 0, a.n ? 'ok' : 'neutral'),
-          h('dl', h('dt', L('최근 평균 대비', 'So với TB')), h('dd', av ? F.n(a.ea / av * 100, 0) + '%' : '–'),
-            h('dt', L('설비 (가동 / 전체)', 'Máy (chạy / tổng)')), h('dd', h('b', { style: { color: run ? '#0E7A5F' : '' } }, F.n(run)), L(' 대 / ', ' máy / '), h('b', F.n(tot)), L(' 대', ' máy'))));
+          h('div', { class: 't' }, h('b', L(p.ko, p.vi)), ERP.chip(a.days ? 'ok' : 'neutral', a.days ? L('입력 ' + a.days + '일', a.days + ' ngày có BC') : L('기록 없음', 'Chưa có'))),
+          h('div', { class: 'kpi-val' }, h('span', { class: 'v' }, F.n(Math.round(a.val))), h('span', { class: 'u' }, unitOf(p) + L(' / 일', ' / ngày'))),
+          ERP.bar(b.val ? Math.min(100, a.val / b.val * 100) : 0, a.days ? 'ok' : 'neutral'),
+          h('dl', h('dt', L('지난달 평균 대비', 'So với TB tháng trước')), h('dd', { title: b.days ? lm.ym + ': ' + F.n(Math.round(b.val)) + ' ' + unitOf(p) : '' }, a.days && b.val ? F.n(a.val / b.val * 100, 0) + '%' : '–'),
+            h('dt', L('설비 (평균 가동 / 전체)', 'Máy (chạy TB / tổng)')), h('dd', h('b', { style: { color: run ? '#0E7A5F' : '' } }, F.n(run)), ' / ', h('b', F.n(tot)), L(' 대', ' máy'))));
       })));
     } });
   // 1.13.8 (사용자 2026-10-26): "품목군을 내가 원하는거만 중복선택할수있게 … 현장재고처럼" — 일별 · 월별 조립 생산량 위젯도 ⚙ 에서 품목군 여러 개 (조립 재고 위젯과 같은 체크, 비면 전체)

@@ -256,10 +256,17 @@ const tmp = (p) => fs.mkdtempSync(path.join(os.tmpdir(), p));
     // 아래 추가 · 이동 · 끌기 · 빼기 시험은 예전 기본 배치(13개)를 사용자 배치로 저장해 놓고 한다
     await ev(() => { const OLD13 = [['kpi_pck_day', 1], ['kpi_pck_month', 1], ['kpi_due', 1], ['kpi_low', 1], ['procs', 4], ['asm_daily', 4], ['asm_monthly', 4], ['po_monthly', 2], ['due_list', 2], ['low_list', 2], ['flow', 2], ['fresh', 2], ['input7', 2]];
       ERP.dashSave(OLD13.map(([id, w], i) => ({ k: id + '-' + i, id, w, o: ERP.widgets[id].defaults ? JSON.parse(JSON.stringify(ERP.widgets[id].defaults)) : undefined }))); ERP.render(); }); await page.waitForTimeout(400);
-    ok('공정별 실적: "설비 (가동 / 전체)"', /설비 \(가동 \/ 전체\)/.test(d0.txt) && !/전체 \/ 가동/.test(d0.txt));
+    ok('공정별 실적: "설비 (평균 가동 / 전체)"', /설비 \(평균 가동 \/ 전체\)/.test(d0.txt) && !/전체 \/ 가동/.test(d0.txt));
     const asmCard = await ev(() => { const c = Array.from(document.querySelectorAll('.w[data-id=procs] .stage')).find(x => /조립/.test(x.querySelector('.t b').textContent)); return c.querySelectorAll('dd')[1].innerText.replace(/\s+/g, ' ').trim(); });
-    const exp = await ev(() => { const ref = ERP.calc.latestProdDate(); const a = ERP.calc.agg(ERP.calc.rowsBetween(ref, ref, 'ASM')); const run = Array.from(a.machines).filter(k => k.indexOf('ASM:') === 0).length; const reg = ERP.db.rows('machines').filter(x => x.process === 'ASM' && x.active !== false).length; return run + ' 대 / ' + Math.max(reg, run) + ' 대'; });
-    eq('조립 카드 = 가동 대 / 전체 대', asmCard, exp);
+    const exp = await ev(() => { const F = ERP.fmt, cap = F.addDays(F.today(), -2), l0 = ERP.calc.latestProdDate(), ref = l0 < cap ? l0 : cap, last = ERP.calc.latestProdDate(ref), to = last <= ref && last.slice(0, 7) < ref.slice(0, 7) ? last : ref; const by = {}; ERP.db.rows('prod_log').filter(r => r.process === 'ASM' && r.date >= to.slice(0, 8) + '01' && r.date <= to && ERP.calc.qty(r) > 0 && r.machine_no !== undefined && r.machine_no !== null).forEach(r => { (by[r.date] = by[r.date] || new Set()).add(ERP.calc.machKey(r)); });
+      const n = Object.values(by).map(x => x.size), run = n.length ? Math.round(n.reduce((x, y) => x + y, 0) / n.length) : 0; const reg = ERP.db.rows('machines').filter(x => x.process === 'ASM' && x.active !== false).length; return run + ' / ' + Math.max(reg, run) + ' 대'; });
+    eq('조립 카드 = 평균 가동 대 / 전체 대', asmCard, exp);
+    // 1.18.4 (사용자 "오늘 23일이면 21입력까지해서 평균으로"): 1일 ~ 오늘 − 2일, 일보가 있는 날만 나눔
+    const pa = await ev(() => { const DB = ERP.db, L0 = JSON.parse(JSON.stringify(DB.rows('prod_log'))); const l = (date, process, q, ea, no) => ({ date, process, ok_qty: q, ok_ea: ea, machine_no: no });
+      DB.replace('prod_log', [l('2026-11-30', 'ASM', 50, 50, 1), l('2026-12-01', 'ASM', 100, 100, 1), l('2026-12-01', 'ASM', 100, 100, 2), l('2026-12-21', 'ASM', 400, 400, 1), l('2026-12-21', 'ASM', 0, 0, 3), l('2026-12-22', 'ASM', 9000, 9000, 1), l('2026-12-23', 'ASM', 9000, 9000, 1), l('2026-12-02', 'PCK', 10, 240)]);
+      const g = (ref, t) => { const x = ERP.procAvgRange(ref, t); return x.from + '~' + x.to; }, P = (id) => ERP.PROC.find(p => p.id === id), a = (id) => { const x = ERP.procAvg(P(id), '2026-12-01', '2026-12-21'); return [x.days, x.val, x.mach]; };
+      const out = [g('2026-12-23', '2026-12-23'), g('2026-12-10', '2026-12-23'), g('2026-12-23', '2027-01-02'), g('2026-11-30', '2026-12-23'), g('2026-12-01', '2026-12-02'), a('ASM'), a('PCK'), a('INJ')]; DB.replace('prod_log', L0); return out; });
+    eq('공정별 실적 월평균: 23일 → 1일 ~ 21일 · 앞 기준일 · 달 첫 이틀은 지난달 · 공정마다 일보가 있는 날만', pa, ['2026-12-01~2026-12-21', '2026-12-01~2026-12-10', '2026-12-01~2026-12-23', '2026-11-01~2026-11-30', '2026-11-01~2026-11-30', [2, 300, 2], [1, 10, 0], [0, 0, 0]]);
     await page.emulateMedia({ reducedMotion: 'reduce' });   // 편집 모드의 흔들림 애니메이션 끄기 (클릭·끌기 시험용)
     await page.click('main button:has-text("화면 편집")'); await page.waitForTimeout(300);
     eq('편집 모드: 위젯마다 조작 막대', await ev(() => document.querySelectorAll('.wgrid .w .wbar').length), 13);

@@ -472,6 +472,9 @@ Dán nguyên prompt dưới đây vào Claude để tạo lại hoặc mở rộ
 - `ERP.cpCode`: `CP(CL|NO|PS)` + 숫자 3자리 + `A` 만. 다른 A 코드 (R-031A · 04-…-005A) · 포장 (PCK, 코드 = 수주 품번) 은 그대로. 현장 재고 실사 · ECOUNT 품목 · BOM 업로드에는 넣지 않았다.
 - 시험: `npm run test:v21` 8장.
 
+**1.18.4 (2026-12-24) — 공정별 실적 월평균** (사용자 "공정별 실적을 월평균수량으로 바꿔줘 … 2일전꺼까지 평균으로")
+- `ERP.procAvgRange(ref, today)` (1일 ~ min(기준일, 오늘 − 2)) · `ERP.procAvg(p, from, to)` (일보가 있는 날만 나눔). 다른 기준일 위젯은 그대로.
+
 **1.18.3 (2026-12-24) — 원재료 사용량의 LDPE** (사용자 "심생산으로만 적어줘" · 심 생산수량은 2026-12 부터 제대로 입력하므로 그 전 달은 창고 출고량과 맞춰 보지 않는다)
 - `C.ldpePer(code)` (bom_lines 를 원료까지) · `C.rawAll()` = { by, miss } · `C.rawTable().miss` · `ERP.rawMissEl`. LDPE = REF 양품 수량 × BOM. BOM 이 없는 코드는 빼고 표 아래에 알림 (비슷한 코드로 짐작 금지).
 
