@@ -5,12 +5,12 @@
    1) 진행 중 수주 (C.orders · C.isOpen · 남은 set > 0) 를 납기 순 (납기 없는 줄은 맨 뒤). 범위 'all' = PO미정 포함 (수주 진행과 같음) · 'firm' = 확정 PO 만.
    2) 사용자 구성 BOM (bom_lines) 으로 풀기 — 줄 비고 = 그 품목을 만드는 공정 (사출 · 리필 · 조립 · 권취 · 포장 · 원료). 현장 재고 (반제품 · 조립품 · 세트) 는
       납기 이른 수주부터 쓰고 (MRP 와 같은 재고: 반제품(세미) 재고 → 현재고), 불량률만큼 더 만든다 (그만큼 부품 · 자재도 — 1.14.2). 수주 품번의 세트 · 색연필 수는 ERP.mrpUnits (1.13.18).
-   3) 공정별 하루 능력 = 최근 3개월 생산 일보 실적 ÷ 공장이 일한 날 (조립은 품목군별) × 계획 조 수 ÷ 그동안 하루 조 수, 또는 기준 자료에 직접 넣은 하루 능력.
+   3) 공정별 하루 능력 = 최근 3개월 생산 일보에서 가장 많이 만든 이어진 6일 (공장이 일한 날) 의 하루 평균 (조립은 품목군별) × 계획 조 수 ÷ 그 6일의 하루 조 수, 또는 기준 자료에 직접 넣은 하루 능력.
    4) 하루씩 공정을 같이 돌린다 (1.14.2, Codex 검토 2026-11-04): 공정마다 그날 능력을 납기 순으로 나누되, 앞 공정 (사출 · 리필 → 조립 · 권취 → 포장) 이
       기다리는 날 전까지 내준 만큼만 한다 — 앞 공정과 겹쳐 진행하고, 아직 못 하는 수주는 건너뛰어 뒤 수주를 막지 않는다. 포장 → 출고 사이 기다리는 날 → 출고 가능일 · 납기 판정.
    5) 자재: 그 자재를 쓰는 공정이 그 수주를 한 만큼 날마다 쓴다고 보고, 납기 순으로 쌓은 양이 재고 + 그날까지 올 입고 예정을 넘는 첫날 = 필요한 날
       (원료 입고 → 사출 · 리필 은 기다리는 날만큼 앞, 오늘 전일 수 있음) · 그날 쓰던 수주 = 처음 모자라는 수주. 발주 마감 = 필요한 날 − 리드타임 (품목 리드타임, 해외 주문 품목은 기본 리드타임).
-   공정 안에서 품목마다 속도가 다른 것 · 금형 교체 · 설비 배정 · 인원은 아직 계산에 넣지 않는다 (평균 속도). 화면 (p_plan.js) · AI 비서 (production_plan) · 엑셀이 이 계산 하나를 쓴다. */
+   공정 안에서 품목마다 속도가 다른 것 · 금형 교체 · 설비 배정 · 인원은 아직 계산에 넣지 않는다 (공정 전체 속도). 화면 (p_plan.js) · AI 비서 (production_plan) · 엑셀이 이 계산 하나를 쓴다. */
 (function () {
   'use strict';
   const ERP = window.ERP, DB = ERP.db, C = ERP.calc, F = ERP.fmt;
@@ -21,6 +21,7 @@
   const isDate = (s) => /^\d{4}-\d\d-\d\d$/.test(String(s || ''));
 
   P.PROCS = ['INJ', 'REF', 'ASM', 'WRP', 'PCK'];
+  P.BEST_DAYS = 6;           // 1.18.8 (사용자 "최고의 capa로 설정" · "가장 잘한 일주일 평균"): 하루 능력 = 그 기간에 가장 많이 만든 이어진 6일의 평균
   P.HIST_DAYS = 91;          // 하루 능력을 재는 기간: 마지막 일보 날부터 91일 (약 3개월)
   P.HORIZON = 800;           // 앞으로 볼 근무일 수
   // 공정 사이 (앞 > 다음). 원료 입고 → 사출 · 리필 은 자재가 그만큼 먼저 와야 하는 날, 나머지는 앞 공정이 끝난 뒤 다음 공정까지
@@ -127,6 +128,8 @@
   const cache = {};
   const cached = (name, sig, fn) => { const c = cache[name]; if (c && c.sig === sig) return c.val; const val = fn(); cache[name] = { sig, val }; return val; };
   const verSig = (tables) => tables.map(t => DB.ver[t] || 0).join('.') + '|' + ERP.lang;
+  /** 가장 잘한 6일: '10-16 ~ 10-22 · 하루 1,234' */
+  P.bestText = (b) => (b ? b.from.slice(5) + ' ~ ' + b.to.slice(5) + ' · ' + F.n(b.day) : '–');
   /** 공정별 (조립은 품목군별) 하루 능력 */
   P.capacity = function (base) {
     base = base || P.base(); const lg = P.logRows();
@@ -135,26 +138,34 @@
       const rec = to ? lg.rows.filter(r => r.date >= from && r.date <= to) : [];
       const last = {}; rec.forEach(r => { if (!last[r.process] || r.date > last[r.process]) last[r.process] = r.date; });
       const allDays = Array.from(new Set(rec.map(r => r.date))).sort();
-      const days = {}, real = {}, fam = {}, shD = {}, runD = {}; let pckSets = 0;
+      const days = {}, real = {}, fam = {}, shD = {}, runD = {}, dayQ = new Map(); let pckSets = 0;   // dayQ: 공정 · 'ASM|품목군' → 날짜 → { q, sh }
       P.PROCS.forEach(p => { days[p] = last[p] ? allDays.filter(d => d <= last[p]).length : 0; real[p] = 0; shD[p] = new Set(); runD[p] = new Set(); });
       rec.forEach(r => { const q = P.qPcs(r); real[r.process] += q; if (r.process === 'PCK') pckSets += num(r.ok_qty);
+        const dk = r.process === 'ASM' ? 'ASM|' + P.fam(r.division) : r.process;
         if (r.process === 'ASM') { const f = P.fam(r.division); fam[f] = (fam[f] || 0) + q; }
+        if (q) { let m = dayQ.get(dk); if (!m) dayQ.set(dk, m = new Map()); let x = m.get(r.date); if (!x) m.set(r.date, x = { q: 0, sh: new Set() }); x.q += q; if (q > 0) x.sh.add(r.shift === 'N' ? 'N' : 'D'); }
         if (q > 0) { shD[r.process].add(r.date + '|' + (r.shift === 'N' ? 'N' : 'D')); runD[r.process].add(r.date); } });
       // 그동안 하루 조 수 (일한 날 평균) — 계획 조 수가 다르면 그 비율로 능력을 바꾼다
       const histN = {}; P.PROCS.forEach(p => { histN[p] = runD[p].size ? Math.max(1, shD[p].size / runD[p].size) : 1; });
-      const mult = (p) => (base.shift[p].n || 1) / histN[p];
+      // 가장 많이 만든 이어진 6일 (공장이 일한 날 순서, 그 공정이 쉰 날은 0) 의 하루 평균과 그때의 하루 조 수. 일한 날이 6일보다 적으면 있는 날만
+      const bestOf = (key, p) => { const m = dayQ.get(key); let ds = last[p] ? allDays.filter(d => d <= last[p]) : []; if (ds.length < P.BEST_DAYS && last[p]) ds = allDays.slice(0, P.BEST_DAYS);   // 일보가 며칠뿐인 공정도 6일로 나눔 (하루 기록이 최고가 되지 않게)
+        if (!m || !ds.length) return null; const n = Math.min(P.BEST_DAYS, ds.length); let b = null;
+        for (let i = 0; i + n <= ds.length; i++) { let q = 0; for (let j = i; j < i + n; j++) { const x = m.get(ds[j]); if (x) q += x.q; } if (!b || q >= b.q) b = { q, i }; }   // 같으면 나중 것
+        if (!(b.q > 0)) return null; const w = ds.slice(b.i, b.i + n); const run = w.map(d => m.get(d)).filter(x => x && x.sh.size); const sh = run.length ? run.reduce((a, x) => a + x.sh.size, 0) / run.length : 1;
+        return { day: b.q / n, from: w[0], to: w[n - 1], n, sh, perDay: b.q / n * (base.shift[p].n || 1) / sh }; };
+      const best = {}, famBest = {}; P.PROCS.forEach(p => { if (p !== 'ASM') { best[p] = bestOf(p, p); if (best[p]) histN[p] = best[p].sh; } });
       const logDay = {}, perDay = {}, src = {};
       P.PROCS.forEach(p => { if (p === 'ASM') return; logDay[p] = days[p] ? real[p] / days[p] : 0;
-        if (base.cap[p] > 0) { perDay[p] = base.cap[p]; src[p] = 'manual'; } else { perDay[p] = logDay[p] * mult(p); src[p] = perDay[p] > 0 ? 'log' : 'none'; } });
+        if (base.cap[p] > 0) { perDay[p] = base.cap[p]; src[p] = 'manual'; } else { perDay[p] = best[p] ? best[p].perDay : 0; src[p] = perDay[p] > 0 ? 'log' : 'none'; } });
       const famLog = {}, famDay = {}, famSrc = {}; const fams = new Set(Object.keys(fam).concat(Object.keys(base.capFam)));
       fams.forEach(f => { famLog[f] = days.ASM ? (fam[f] || 0) / days.ASM : 0;
-        if (base.capFam[f] > 0) { famDay[f] = base.capFam[f]; famSrc[f] = 'manual'; } else { famDay[f] = famLog[f] * mult('ASM'); famSrc[f] = famDay[f] > 0 ? 'log' : 'none'; } });
+        if (base.capFam[f] > 0) { famBest[f] = bestOf('ASM|' + f, 'ASM'); famDay[f] = base.capFam[f]; famSrc[f] = 'manual'; } else { famBest[f] = bestOf('ASM|' + f, 'ASM'); famDay[f] = famBest[f] ? famBest[f].perDay : 0; famSrc[f] = famDay[f] > 0 ? 'log' : 'none'; } });
       logDay.ASM = days.ASM ? real.ASM / days.ASM : 0; perDay.ASM = Object.values(famDay).reduce((a, v) => a + v, 0); src.ASM = Object.values(famSrc).some(s => s === 'manual') ? 'manual' : (perDay.ASM > 0 ? 'log' : 'none');
       // 설비 기준 최대 (설비 마스터: 사용 중 · 조당 표준 생산량 × 계획 조 수). 포장은 set
       const mach = {}, machFam = {}, machN = {};
       DB.rows('machines').forEach(m => { const p = str(m.process).toUpperCase(); if (P.PROCS.indexOf(p) < 0 || m.active === false || !(num(m.per_shift) > 0)) return;
         const v = num(m.per_shift) * (base.shift[p].n || 1); mach[p] = (mach[p] || 0) + v; machN[p] = (machN[p] || 0) + 1; if (p === 'ASM') { const f = P.fam(m.division); machFam[f] = (machFam[f] || 0) + v; } });
-      return { from, to, days, last, real, fam, histN, logDay, perDay, src, famLog, famDay, famSrc, mach, machFam, machN, pckSetsDay: days.PCK ? pckSets / days.PCK : 0,
+      return { from, to, days, last, real, fam, histN, logDay, perDay, src, best, famLog, famDay, famSrc, famBest, mach, machFam, machN, pckSetsDay: days.PCK ? pckSets / days.PCK : 0,
         dup: lg.dup, daily: lg.daily, future: lg.future, futureList: lg.futureList };
     });
   };
@@ -470,7 +481,7 @@
     const offs = Array.from(R.base.cal.values()).filter(r => r.date >= R.today && r.date <= F.addDays(R.today, 180) && !P.isWork(R.base, r.date) && new Date(r.date + 'T00:00:00').getDay() !== 0);
     if (!offs.length) add('holiday', 'info', L('쉬는 날', 'Ngày nghỉ'), L('앞으로 6개월에 일요일 말고 쉬는 날이 없습니다.', '6 tháng tới không có ngày nghỉ ngoài Chủ nhật.'), L('설 (Tết) 등 회사 휴무를 기준 자료 → 쉬는 날에 넣어 주세요. 그만큼 완료일이 늦어집니다.', 'Hãy thêm ngày nghỉ (Tết …) ở dữ liệu chuẩn.'));
     const noPeople = P.PROCS.every(p => { const x = R.base.people[p]; return !x || !(num(x.day) > 0 || num(x.night) > 0); });
-    if (noPeople) add('people', 'neutral', L('인원', 'Nhân lực'), L('공정 · 조별 인원이 없습니다 (계산에는 아직 쓰지 않음).', 'Chưa có số người theo công đoạn · ca (chưa dùng để tính).'), L('지금 계산은 일보 실적 (지금 인원으로 해 온 양) 기준입니다. 인원을 넣어 두면 설비를 더 돌릴 수 있는지 볼 때 씁니다.', 'Tính theo kết quả báo cáo (với số người hiện tại).'));
+    if (noPeople) add('people', 'neutral', L('인원', 'Nhân lực'), L('공정 · 조별 인원이 없습니다 (계산에는 아직 쓰지 않음).', 'Chưa có số người theo công đoạn · ca (chưa dùng để tính).'), L('지금 계산은 일보에서 가장 잘한 6일 기준입니다. 인원을 넣어 두면 설비를 더 돌릴 수 있는지 볼 때 씁니다.', 'Tính theo kết quả báo cáo (với số người hiện tại).'));
     return out;
   }
 
@@ -497,19 +508,19 @@
       L('이미 납기 지남 (줄)', 'Đã quá hạn (dòng)'), L('계산 못 함 (줄)', 'Không tính được (dòng)'), L('모자랄 자재 (종)', 'Vật tư sẽ thiếu (mã)'), L('급한 자재 (종)', 'Vật tư gấp (mã)')];
     const cap = A.cap;
     const summary = [[L('생산 계획 — ', 'Kế hoạch sản xuất — ') + A.today + ' · ERP ' + ERP.v], [], ['', scopeName(A), B ? scopeName(B) : '']].concat(lab.map((l, i) => [l, a[i], B ? b[i] : '']))
-      .concat([[], [L('하루 능력', 'Năng lực / ngày'), L('생산 일보 ', 'Báo cáo ') + (cap.from || '–') + ' ~ ' + (cap.to || '–') + L(' 실적 ÷ 공장이 일한 날 (조립은 품목군별) × 계획 조 수 ÷ 그동안 하루 조 수, 또는 기준 자료에 직접 넣은 값', ' ÷ số ngày làm × số ca KH ÷ số ca thực tế, hoặc giá trị nhập')],
-        [L('계산 방법', 'Cách tính'), L('진행 중 수주를 납기 순으로 BOM 을 풀어 공정별로 쌓음 (현장 재고는 납기 이른 수주부터) → 공정 사이 기다리는 날 → 포장 → 출고. 공정 안의 품목별 속도 · 금형 교체 · 설비 배정 · 인원은 아직 보지 않는 대강의 계획입니다.', 'Xếp PO theo hạn, tách BOM theo công đoạn → chờ giữa công đoạn → đóng gói → xuất. Kế hoạch sơ bộ (tốc độ trung bình).')]]);
+      .concat([[], [L('하루 능력', 'Năng lực / ngày'), L('생산 일보 ', 'Báo cáo ') + (cap.from || '–') + ' ~ ' + (cap.to || '–') + L(' 에서 가장 많이 만든 이어진 6일의 하루 평균 (조립은 품목군별) × 계획 조 수 ÷ 그때 하루 조 수, 또는 기준 자료에 직접 넣은 값', ': trung bình/ngày của 6 ngày liên tiếp tốt nhất × số ca KH ÷ số ca lúc đó, hoặc giá trị nhập')],
+        [L('계산 방법', 'Cách tính'), L('진행 중 수주를 납기 순으로 BOM 을 풀어 공정별로 쌓음 (현장 재고는 납기 이른 수주부터) → 공정 사이 기다리는 날 → 포장 → 출고. 공정 안의 품목별 속도 · 금형 교체 · 설비 배정 · 인원은 아직 보지 않는 대강의 계획입니다.', 'Xếp PO theo hạn, tách BOM theo công đoạn → chờ giữa công đoạn → đóng gói → xuất. Kế hoạch sơ bộ.')]]);
     const ordAoa = [[L('순서', 'Thứ tự'), 'PO', L('품번', 'Mã hàng'), L('품목군', 'Nhóm'), L('거래처', 'Khách hàng'), L('남은 set', 'Còn (bộ)'), L('포장 pcs (남은)', 'Đóng gói pcs (còn)'), L('납기', 'Hạn giao'),
       L('사출 끝', 'Xong ép'), L('리필 끝', 'Xong lõi'), L('조립 끝', 'Xong lắp ráp'), L('권취 끝', 'Xong quấn'), L('포장 끝', 'Xong đóng gói'), L('출고 가능일', 'Ngày xuất được'), L('납기 여유 (일)', 'Dư (ngày)'), L('판정', 'Đánh giá'), L('끝을 정한 공정', 'Công đoạn quyết định'), L('계산 근거', 'Cơ sở tính')]]
       .concat(A.orders.map((o, i) => [i + 1, o.po, o.item, o.kind, o.customer, o.rem, r0(o.acc.pck), o.due, dOr(o.F.INJ), dOr(o.F.REF), dOr(o.asmEff), dOr(o.wrpEff), dOr(o.pckEff), dOr(o.ship), o.slack === undefined ? null : o.slack, P.judgeName(o.judge), o.limit ? ERP.procName(o.limit) : '', o.acc.how]));
-    const loadAoa = [[L('공정 · 품목군', 'Công đoạn · nhóm'), L('남은 일 (현장 재고 뺀 뒤, pcs)', 'Việc còn (pcs)'), L('하루 능력 (계산에 씀)', 'Năng lực / ngày'), L('능력 출처', 'Nguồn'), L('일보 실적 하루', 'Báo cáo / ngày'), L('걸리는 근무일', 'Số ngày làm'), L('끝나는 날', 'Ngày xong'), L('설비 기준 최대 하루', 'Tối đa theo máy / ngày'), L('걸리는 근무일 (설비 기준)', 'Số ngày (theo máy)')]]
-      .concat(A.loads.map(r => [P.loadName(r.id), r0(r.load), r0(r.perDay), r.src === 'manual' ? L('직접 넣음', 'nhập tay') : r.src === 'log' ? L('일보 실적', 'báo cáo') : L('없음', 'không có'), r0(r.logDay), r2(r.days), dOr(r.end), r.proc === 'PCK' ? (cap.mach.PCK ? r0(cap.mach.PCK) + ' set' : '') : r0(r.mach), r2(r.daysMach)]))
+    const loadAoa = [[L('공정 · 품목군', 'Công đoạn · nhóm'), L('남은 일 (현장 재고 뺀 뒤, pcs)', 'Việc còn (pcs)'), L('하루 능력 (계산에 씀)', 'Năng lực / ngày'), L('능력 출처', 'Nguồn'), L('일보 평균 하루 (참고)', 'TB báo cáo / ngày'), L('걸리는 근무일', 'Số ngày làm'), L('끝나는 날', 'Ngày xong'), L('설비 기준 최대 하루', 'Tối đa theo máy / ngày'), L('걸리는 근무일 (설비 기준)', 'Số ngày (theo máy)')]]
+      .concat(A.loads.map(r => [P.loadName(r.id), r0(r.load), r0(r.perDay), r.src === 'manual' ? L('직접 넣음', 'nhập tay') : r.src === 'log' ? L('일보 최고 6일', '6 ngày tốt nhất') : L('없음', 'không có'), r0(r.logDay), r2(r.days), dOr(r.end), r.proc === 'PCK' ? (cap.mach.PCK ? r0(cap.mach.PCK) + ' set' : '') : r0(r.mach), r2(r.daysMach)]))
       .concat([[], [L('포장 하루 실적 (참고)', 'Đóng gói / ngày (tham khảo)'), r0(cap.pckSetsDay) + ' set'], [L('현장 재고에서 쓴 양 (참고)', 'Dùng từ tồn hiện trường'), r0(A.fromStock), A.fromStockN + L('품목', ' mã')]]);
     const matAoa = [[L('품목코드', 'Mã'), L('품명', 'Tên'), L('구분', 'Loại'), L('단계', 'Công đoạn'), L('단위', 'ĐV'), L('쓰는 공정', 'Công đoạn dùng'), L('필요량', 'Cần'), L('지금 재고', 'Tồn'), L('입고 예정', 'Sắp nhập'), L('모자람', 'Thiếu'), L('처음 모자라는 수주', 'PO thiếu đầu tiên'), L('그 수주 납기', 'Hạn PO đó'), L('필요한 날', 'Ngày cần'), L('리드타임 (일)', 'Thời gian giao'), L('발주 마감일', 'Hạn đặt'), L('판정', 'Đánh giá'), L('대체 자재', 'Vật tư thay thế')]]
       .concat(A.mats.map(m => [m.code, m.name, P.matKindName(m.mkind), m.stage, m.unit, ERP.procName(m.via), r2(m.need), r2(m.stock), r2(m.inc) || null, r2(m.short), m.first ? m.first.po + ' ' + m.first.item : '', m.first ? m.first.due : '', m.first ? m.first.date : '', m.lead, m.orderBy, P.mjudgeName(m.judge) + (m.arrive ? ' (' + L('도착 ', 'đến ') + m.arrive + ')' : ''), P.altText(m)]));
-    const capAoa = [[L('공정 · 품목군', 'Công đoạn · nhóm'), L('일보 실적 합', 'Tổng báo cáo') + ' (' + (cap.from || '') + ' ~ ' + (cap.to || '') + ')', L('일한 날', 'Số ngày'), L('일보 실적 하루', 'Báo cáo / ngày'), L('그동안 하루 조 수', 'Số ca TB'), L('계획 조 수', 'Số ca KH'), L('계산에 쓰는 하루', 'Dùng để tính / ngày'), L('설비 (사용 · 조당 표준 있음)', 'Máy (đang dùng · có SL chuẩn)'), L('설비 기준 최대 하루', 'Tối đa theo máy')]]
-      .concat(P.PROCS.map(p => [ERP.procName(p), r0(cap.real[p]), cap.days[p], r0(cap.logDay[p]), r2(cap.histN[p]), A.base.shift[p].n, r0(cap.perDay[p]), cap.machN[p] || 0, p === 'PCK' ? (cap.mach.PCK ? r0(cap.mach.PCK) + ' set' : '') : r0(cap.mach[p])]))
-      .concat(Object.keys(cap.famDay).sort().map(f => [ERP.procName('ASM') + ' · ' + P.famName(f), r0(cap.fam[f] || 0), cap.days.ASM, r0(cap.famLog[f]), '', '', r0(cap.famDay[f]), '', r0(cap.machFam[f])]));
+    const capAoa = [[L('공정 · 품목군', 'Công đoạn · nhóm'), L('일보 실적 합', 'Tổng báo cáo') + ' (' + (cap.from || '') + ' ~ ' + (cap.to || '') + ')', L('일한 날', 'Số ngày'), L('일보 평균 하루 (참고)', 'TB báo cáo / ngày'), L('가장 잘한 6일', '6 ngày tốt nhất'), L('그때 하루 조 수', 'Số ca lúc đó'), L('계획 조 수', 'Số ca KH'), L('계산에 쓰는 하루', 'Dùng để tính / ngày'), L('설비 (사용 · 조당 표준 있음)', 'Máy (đang dùng · có SL chuẩn)'), L('설비 기준 최대 하루', 'Tối đa theo máy')]]
+      .concat(P.PROCS.map(p => [ERP.procName(p), r0(cap.real[p]), cap.days[p], r0(cap.logDay[p]), P.bestText(cap.best[p]), p === 'ASM' ? '' : r2(cap.histN[p]), A.base.shift[p].n, r0(cap.perDay[p]), cap.machN[p] || 0, p === 'PCK' ? (cap.mach.PCK ? r0(cap.mach.PCK) + ' set' : '') : r0(cap.mach[p])]))
+      .concat(Object.keys(cap.famDay).sort().map(f => [ERP.procName('ASM') + ' · ' + P.famName(f), r0(cap.fam[f] || 0), cap.days.ASM, r0(cap.famLog[f]), P.bestText(cap.famBest[f]), cap.famBest[f] ? r2(cap.famBest[f].sh) : '', '', r0(cap.famDay[f]), '', r0(cap.machFam[f])]));
     const noteAoa = [[L('무엇', 'Mục'), L('내용', 'Nội dung'), L('왜 · 할 일', 'Vì sao · cần làm')]].concat(A.notes.map(x => [x.title, x.text, x.why]));
     return [{ name: L('요약', 'Tóm tắt'), aoa: summary, cols: [30, 70, 70] }, { name: L('수주별 완료 예상', 'Dự kiến theo PO'), aoa: ordAoa, cols: [6, 14, 16, 10, 14, 10, 12, 11, 11, 11, 11, 11, 11, 12, 9, 12, 12, 34] },
       { name: L('공정별 부하', 'Tải công đoạn'), aoa: loadAoa, cols: [24, 18, 16, 12, 14, 12, 12, 18, 16] }, { name: L('자재', 'Vật tư'), aoa: matAoa, cols: [16, 30, 12, 7, 6, 12, 14, 12, 12, 12, 26, 11, 11, 10, 12, 26, 18] },

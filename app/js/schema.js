@@ -462,7 +462,7 @@
       { k: 'night_h', ko: '야간 근무 시간', vi: 'Giờ ca đêm', t: 'n', list: 1 },
       { k: 'break_min', ko: '휴식 분', vi: 'Nghỉ (phút)', t: 'n', list: 1 },
       { k: 'defect_pct', ko: '불량률 %', vi: 'Tỷ lệ lỗi %', t: 'n', list: 1 },
-      { k: 'cap_day', ko: '하루 능력 (직접 · 비우면 일보 실적)', vi: 'Năng lực / ngày (nhập · trống = báo cáo)', t: 'n', list: 1 },
+      { k: 'cap_day', ko: '하루 능력 (직접 · 비우면 일보 최고 6일)', vi: 'Năng lực / ngày (nhập · trống = báo cáo)', t: 'n', list: 1 },
       { k: 'people_day', ko: '주간 가용 인원', vi: 'Số người ca ngày', t: 'n', list: 1 },
       { k: 'people_night', ko: '야간 가용 인원', vi: 'Số người ca đêm', t: 'n', list: 1 },
       { k: 'people_per', ko: '설비 · 라인당 필요 인원', vi: 'Số người / máy · chuyền', t: 'n', list: 1 },

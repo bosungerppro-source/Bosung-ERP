@@ -85,10 +85,22 @@ const tmp = (p) => fs.mkdtempSync(path.join(os.tmpdir(), p));
     const c = await cap();
     eq('기간 = 마지막 일보 (어제) − 91일 ~ 어제', [c.to, c.from], [D(-1), D(-92)]);
     eq('일한 날 = 10 (공정마다)', c.days, { INJ: 10, REF: 10, ASM: 10, WRP: 10, PCK: 10 });
-    eq('하루 능력 = 일보 실적 ÷ 일한 날 (조립 = Mini + Dial)', c.perDay, { INJ: 10000, REF: 5000, WRP: 500, PCK: 2400, ASM: 3000 });
+    eq('하루 능력 = 일보에서 가장 잘한 6일 평균 — 날마다 같으면 그 값 (조립 = Mini + Dial)', c.perDay, { INJ: 10000, REF: 5000, WRP: 500, PCK: 2400, ASM: 3000 });
     eq('조립 품목군 (Regular = Dial)', c.famDay, { Mini: 2000, Dial: 1000 });
     eq('빠진 줄: 똑같은 줄 1 · 누적 이력과 같은 날 일보 1 · 앞날 1 (권취)', [c.dup, c.daily, c.future, c.futureList], [1, 1, 1, [{ proc: 'WRP', date: D(30), rows: 1 }]]);
     eq('그동안 하루 조 수 = 1 · 출처 = 일보 실적', [c.histN.ASM, c.src.INJ, c.famSrc.Mini], [1, 'log', 'log']);
+    // 1.18.8 (사용자 "최고의 capa로 설정" · "가장 잘한 일주일 평균" · "최근 3개월")
+    const bc = await ev((d) => { const DB = ERP.db, keep = JSON.parse(JSON.stringify(DB.rows('prod_log'))); const mk = (n, q, sh) => ({ date: d[n - 1], process: 'WRP', shift: sh || 'D', machine_no: '1', division: 'Glass', ok_qty: q, ok_ea: q, source: 'history' });
+      const base = keep.filter(r => r.process !== 'WRP'); const run = (rows) => { DB.replace('prod_log', base.concat(rows)); const c = ERP.plan.capacity(); return [Math.round(c.perDay.WRP), c.best.WRP && c.best.WRP.from, c.best.WRP && c.best.WRP.to, Math.round(c.logDay.WRP)]; };
+      const o = { best: run([1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(n => mk(n, n >= 3 && n <= 8 ? 900 : 300))), spike: run([1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(n => mk(n, n === 5 ? 3300 : 300))), gap: run([3, 5, 8].map(n => mk(n, 1200))),
+        night: run([1, 2, 3, 4, 5, 6].flatMap(n => [mk(n, 400), mk(n, 400, 'N')]).concat([mk(9, 100)])), add: run([1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(n => mk(n, n <= 6 ? 1500 : 300))), old: run([1, 2, 3, 4, 5, 6].map(n => mk(n, 300)).concat([{ date: d[10], process: 'WRP', shift: 'D', machine_no: '1', ok_qty: 99999, ok_ea: 99999, source: 'history' }])), none: run([]), one: run([{ date: d[9], process: 'WRP', shift: 'D', machine_no: '1', ok_qty: 600, ok_ea: 600, source: 'history' }]) };
+      DB.replace('prod_log', keep); return o; }, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(k => D(-k)).concat([D(-120)]));
+    eq('가장 잘한 이어진 6일 = 900 (전체 평균 660 이 아님)', bc.best, [900, D(-8), D(-3), 660]);
+    eq('하루만 튄 날은 6일로 나눔 (3,300 + 300 × 5) ÷ 6 = 800', bc.spike[0], 800);
+    eq('쉰 날은 0 으로 셈: 1,200 × 3 ÷ 6 = 600', bc.gap[0], 600);
+    eq('첫날 하루만 있는 공정도 6일로 나눔: 600 ÷ 6 = 100', bc.one[0], 100);
+    eq('두 조로 해 온 6일 (하루 800) → 계획 1조면 400', bc.night[0], 400);
+    eq('새 일보가 더 좋으면 저절로 올라감 1,500 · 3개월보다 오래된 기록은 안 씀 · 일보가 없으면 0', [bc.add[0], bc.old[0], bc.none[0]], [1500, 300, 0]);
     eq('포장 하루 실적 (set)', c.pckSetsDay, 100);
   });
 

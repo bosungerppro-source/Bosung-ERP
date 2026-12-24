@@ -432,7 +432,7 @@
   const mName = (j, c) => { const x = ERP.plan && ERP.plan.MJUDGE[j]; return x ? c.s(x[0], x[1]) : j; };
   const dOut = (d, c) => (!d ? '–' : d === 'capacity_unknown' ? c.s('능력 모름', 'chưa biết NL') : d === 'beyond_horizon' ? c.s('800일 넘음', '> 800 ngày') : d);
   const procOf = (id, c) => { const [p, f] = String(id || '').split('|'); return c.pname(p) + (p === 'ASM' ? ' · ' + (f || c.s('(품목군 없음)', '(chưa có nhóm)')) : ''); };
-  const planBasis = (c) => B.note(c.s('대강의 계획입니다: 최근 3개월 생산 일보 실적 (평균 속도) 으로 납기 순으로 쌓았습니다. 금형 교체 · 설비 배정 · 인원은 아직 보지 않습니다.', 'Kế hoạch sơ bộ: theo tốc độ trung bình của báo cáo 3 tháng gần nhất, xếp theo hạn giao. Chưa tính thay khuôn · phân máy · nhân lực.'));
+  const planBasis = (c) => B.note(c.s('대강의 계획입니다: 최근 3개월 생산 일보에서 가장 잘한 6일의 속도 (최고 생산 능력) 로 납기 순으로 쌓았습니다. 금형 교체 · 설비 배정 · 인원은 아직 보지 않습니다.', 'Kế hoạch sơ bộ: theo 6 ngày liên tiếp tốt nhất trong báo cáo 3 tháng gần nhất (năng lực cao nhất), xếp theo hạn giao. Chưa tính thay khuôn · phân máy · nhân lực.'));
   const poTxt = (x, c) => (x.po_not_fixed ? c.s('PO미정', 'Chưa có PO') : x.po_no);   // PO미정 글자는 화면 언어로 와서 질문 언어로 바꾼다
   const lineTable = (rows, c, o) => B.table([{ l: 'PO' }, { l: c.s('품번', 'Mã hàng') }, { l: c.s('남은 set', 'Còn (bộ)'), num: 1 }, { l: c.s('납기', 'Hạn') }, { l: c.s('출고 가능', 'Xuất được') }, { l: c.s('여유', 'Dư'), num: 1 }, { l: c.s('판정', 'Đánh giá') }, { l: c.s('막는 공정', 'Công đoạn') }], rows, Object.assign({
     line: (x) => '▸ ' + poTxt(x, c) + ' ' + x.item_no + ': ' + c.s('납기 ', 'hạn ') + (x.due || '–') + ' → ' + c.s('출고 가능 ', 'xuất được ') + dOut(x.ship_date, c) + (x.slack_days === null ? '' : ' (' + (x.slack_days >= 0 ? '+' : '') + x.slack_days + c.s('일', ' ngày') + ')') + ' · ' + jName(x.judge, c),

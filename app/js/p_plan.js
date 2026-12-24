@@ -131,14 +131,15 @@
       { label: L('공정 · 품목군', 'Công đoạn · nhóm'), render: r => h('div', h('b', P.loadName(r.id)), r === R.bottle ? ERP.chip('bad', L('가장 막힘', 'Nghẽn nhất')) : null) },
       { label: L('남은 일 (pcs, 현장 재고 뺀 뒤)', 'Việc còn (pcs, sau tồn)'), num: 1, render: r => F.n(r.load) },
       { label: L('하루 능력', 'Năng lực / ngày'), num: 1, render: r => (r.perDay > 0 ? F.n(r.perDay) : h('span', { style: { color: '#B3261E' } }, L('모름', 'chưa biết'))) },
-      { label: L('출처', 'Nguồn'), render: r => ERP.chip(r.src === 'manual' ? 'info' : r.src === 'log' ? 'neutral' : 'warn', r.src === 'manual' ? L('직접 넣음', 'nhập tay') : r.src === 'log' ? L('일보 실적', 'báo cáo') : L('없음', 'không có')) },
+      { label: L('출처', 'Nguồn'), render: r => ERP.chip(r.src === 'manual' ? 'info' : r.src === 'log' ? 'neutral' : 'warn', r.src === 'manual' ? L('직접 넣음', 'nhập tay') : r.src === 'log' ? L('일보 최고 6일', '6 ngày tốt nhất') : L('없음', 'không có')) },
+      { label: L('가장 잘한 6일', '6 ngày tốt nhất'), render: r => h('small', { class: 'nowrap' }, ERP.plan.bestText(r.proc === 'ASM' ? cap.famBest[r.fam || ''] : cap.best[r.proc]).split(' · ')[0]) },
       { label: L('걸리는 근무일', 'Số ngày làm'), render: r => (r.days === null ? '–' : h('div', { style: { minWidth: '150px' } }, ERP.bar(r.days / maxDays * 100, r === R.bottle ? 'bad' : 'info'), h('small', F.n(r.days, 1) + L('일', ' ngày')))) },
       { label: L('끝나는 날', 'Ngày xong'), render: r => h('b', dT(r.end) || '–') },
       { label: L('설비 기준 최대 (하루)', 'Tối đa theo máy / ngày'), num: 1, render: r => (r.proc === 'PCK' ? (cap.mach.PCK ? F.n(cap.mach.PCK) + ' set' : '–') : (r.mach ? F.n(r.mach) : '–')) },
       { label: L('설비 기준 근무일', 'Số ngày (theo máy)'), num: 1, render: r => (r.daysMach ? F.n(r.daysMach, 1) : '–') },
     ], R.loads, { maxH: '62vh' }),
-      h('p', { class: 'help' }, L('하루 능력 = 생산 일보 ' + (cap.from || '–') + ' ~ ' + (cap.to || '–') + ' 실적 ÷ 공장이 일한 날 (공정마다 그 공정의 마지막 일보까지, 조립은 품목군별) × 계획 조 수 ÷ 그동안 하루 조 수 — 지금 인원 · 설비로 실제 해 온 양입니다. 기준 자료에 직접 넣으면 그 값을 씁니다. 설비 기준 최대 = 설비 마스터의 사용 설비 조당 표준 × 조 수 (참고). 포장 하루 실적 ' + F.n(cap.pckSetsDay) + ' set (계산은 pcs).',
-        'Năng lực/ngày = báo cáo ' + (cap.from || '–') + ' ~ ' + (cap.to || '–') + ' ÷ số ngày nhà máy làm × số ca KH ÷ số ca thực tế. Nếu nhập ở dữ liệu chuẩn thì dùng giá trị đó. Tối đa theo máy = SL chuẩn/ca × số ca (tham khảo). Đóng gói ' + F.n(cap.pckSetsDay) + ' bộ/ngày (tính bằng pcs).')));
+      h('p', { class: 'help' }, L('하루 능력 = 생산 일보 ' + (cap.from || '–') + ' ~ ' + (cap.to || '–') + ' 에서 가장 많이 만든 이어진 6일 (공장이 일한 날) 의 하루 평균 (조립은 품목군별) × 계획 조 수 ÷ 그때 하루 조 수 — 최고 생산 능력입니다. 새 일보가 들어오면 저절로 다시 계산합니다. 기준 자료에 직접 넣으면 그 값을 씁니다. 설비 기준 최대 = 설비 마스터의 사용 설비 조당 표준 × 조 수 (참고). 포장 하루 실적 ' + F.n(cap.pckSetsDay) + ' set (계산은 pcs).',
+        'Năng lực/ngày = báo cáo ' + (cap.from || '–') + ' ~ ' + (cap.to || '–') + ': trung bình/ngày của 6 ngày liên tiếp làm nhiều nhất × số ca KH ÷ số ca lúc đó (năng lực cao nhất), tự tính lại khi có báo cáo mới. Nếu nhập ở dữ liệu chuẩn thì dùng giá trị đó. Tối đa theo máy = SL chuẩn/ca × số ca (tham khảo). Đóng gói ' + F.n(cap.pckSetsDay) + ' bộ/ngày (tính bằng pcs).')));
   }
 
   // ---------- 탭: 자재 ----------
@@ -192,9 +193,10 @@
       { label: L('야간 시간', 'Giờ ca đêm'), render: p => nIn((procRow(p, '') || {}).night_h, v => setProc(p, '', 'night_h', v), { style: { width: '60px' } }) },
       { label: L('휴식 분', 'Nghỉ (phút)'), render: p => nIn((procRow(p, '') || {}).break_min, v => setProc(p, '', 'break_min', v), { style: { width: '60px' } }) },
       { label: L('불량률 %', 'Lỗi %'), render: p => nIn((procRow(p, '') || {}).defect_pct, v => setProc(p, '', 'defect_pct', v), { style: { width: '60px' } }) },
-      { label: L('일보 실적 하루', 'Báo cáo / ngày'), num: 1, render: p => F.n(cap.logDay[p]) },
-      { label: L('그동안 하루 조 수', 'Số ca TB'), num: 1, render: p => F.n(cap.histN[p], 2) },
-      { label: L('하루 능력 직접 (비우면 일보 실적)', 'Năng lực nhập (trống = báo cáo)'), render: p => (p === 'ASM' ? h('small', { class: 'muted' }, L('품목군별 (아래)', 'theo nhóm (dưới)')) : nIn((procRow(p, '') || {}).cap_day, v => setProc(p, '', 'cap_day', v), { style: { width: '110px' }, 'data-plan-cap': p })) },
+      { label: L('일보 평균 하루 (참고)', 'TB báo cáo / ngày'), num: 1, render: p => F.n(cap.logDay[p]) },
+      { label: L('가장 잘한 6일', '6 ngày tốt nhất'), render: p => (p === 'ASM' ? h('small', { class: 'muted' }, L('품목군별 (아래)', 'theo nhóm (dưới)')) : h('small', { class: 'nowrap' }, ERP.plan.bestText(cap.best[p]))) },
+      { label: L('그때 하루 조 수', 'Số ca lúc đó'), num: 1, render: p => (p === 'ASM' ? '–' : F.n(cap.histN[p], 2)) },
+      { label: L('하루 능력 직접 (비우면 일보 최고 6일)', 'Năng lực nhập (trống = báo cáo)'), render: p => (p === 'ASM' ? h('small', { class: 'muted' }, L('품목군별 (아래)', 'theo nhóm (dưới)')) : nIn((procRow(p, '') || {}).cap_day, v => setProc(p, '', 'cap_day', v), { style: { width: '110px' }, 'data-plan-cap': p })) },
       { label: L('계산에 쓰는 하루', 'Dùng để tính / ngày'), num: 1, render: p => h('b', F.n(cap.perDay[p])) },
       { label: L('가용 인원 주간 · 야간', 'Số người ngày · đêm'), render: p => { const r = procRow(p, '') || {}; return h('span', { class: 'nowrap' }, nIn(r.people_day, v => setProc(p, '', 'people_day', v), { style: { width: '56px' } }), ' · ', nIn(r.people_night, v => setProc(p, '', 'people_night', v), { style: { width: '56px' } })); } },
       { label: L('라인당 필요 인원', 'Người / chuyền'), render: p => nIn((procRow(p, '') || {}).people_per, v => setProc(p, '', 'people_per', v), { style: { width: '56px' } }) },
@@ -205,8 +207,9 @@
     const famRow = (f) => (f ? procRow('ASM', f) : procRow('ASM', ''));   // 품목군 없는 조립 = 조립 공정 줄의 하루 능력
     const famTbl = ERP.simpleTable([
       { label: L('조립 품목군', 'Nhóm lắp ráp'), render: f => h('b', P.famName(f)) },
-      { label: L('일보 실적 하루', 'Báo cáo / ngày'), num: 1, render: f => F.n(cap.famLog[f] || 0) },
-      { label: L('하루 능력 직접 (비우면 일보 실적)', 'Năng lực nhập (trống = báo cáo)'), render: f => nIn((famRow(f) || {}).cap_day, v => setProc('ASM', f, 'cap_day', v), { style: { width: '110px' }, 'data-plan-fam': f || '-' }) },
+      { label: L('일보 평균 하루 (참고)', 'TB báo cáo / ngày'), num: 1, render: f => F.n(cap.famLog[f] || 0) },
+      { label: L('가장 잘한 6일', '6 ngày tốt nhất'), render: f => h('small', { class: 'nowrap' }, ERP.plan.bestText(cap.famBest[f])) },
+      { label: L('하루 능력 직접 (비우면 일보 최고 6일)', 'Năng lực nhập (trống = báo cáo)'), render: f => nIn((famRow(f) || {}).cap_day, v => setProc('ASM', f, 'cap_day', v), { style: { width: '110px' }, 'data-plan-fam': f || '-' }) },
       { label: L('계산에 쓰는 하루', 'Dùng để tính / ngày'), num: 1, render: f => h('b', F.n(cap.famDay[f] || 0)) },
       { label: L('설비 기준 최대', 'Tối đa theo máy'), num: 1, render: f => (cap.machFam[f] ? F.n(cap.machFam[f]) : '–') },
       { label: L('남은 일 (pcs)', 'Việc còn (pcs)'), num: 1, render: f => { const r = R.loads.find(x => x.id === 'ASM|' + f); return r ? F.n(r.load) : '–'; } },
@@ -244,7 +247,7 @@
       h('p', { class: 'help', style: { marginTop: 0 } }, L('여기 값은 모든 PC 가 같이 씁니다. 생산계획_기준자료_양식 엑셀을 [엑셀 · 구글 연동 → 엑셀 업로드] 에 올리면 한 번에 채워집니다. 바꾸면 계획이 바로 다시 계산됩니다.',
         'Các giá trị này dùng chung cho mọi máy. Tải file mẫu dữ liệu chuẩn ở [Excel · Google → Tải Excel] để điền một lần. Kế hoạch tính lại ngay khi sửa.')),
       sec(L('공정별 조 · 근무 시간 · 불량률 · 하루 능력 · 인원', 'Ca · giờ làm · tỷ lệ lỗi · năng lực · nhân lực theo công đoạn'),
-        L('조 수를 바꾸면 하루 능력이 그 비율로 바뀝니다 (일보 실적 × 계획 조 수 ÷ 그동안 하루 조 수). 불량률만큼 더 만들고, 인원은 아직 계산에 쓰지 않습니다 (참고).', 'Đổi số ca thì năng lực đổi theo tỷ lệ. Làm thêm theo tỷ lệ lỗi. Nhân lực chưa dùng để tính (tham khảo).'), procTbl),
+        L('조 수를 바꾸면 하루 능력이 그 비율로 바뀝니다 (가장 잘한 6일 × 계획 조 수 ÷ 그때 하루 조 수). 불량률만큼 더 만들고, 인원은 아직 계산에 쓰지 않습니다 (참고).', 'Đổi số ca thì năng lực đổi theo tỷ lệ. Làm thêm theo tỷ lệ lỗi. Nhân lực chưa dùng để tính (tham khảo).'), procTbl),
       sec(L('조립 품목군별 하루 능력', 'Năng lực lắp ráp theo nhóm'), L('조립은 품목군마다 설비가 달라 따로 셉니다. 일보에 없는 품목군 · 맞지 않는 실적은 직접 넣어 주세요.', 'Lắp ráp tính riêng theo nhóm. Nhóm chưa có báo cáo thì nhập trực tiếp.'), famTbl),
       sec(L('공정 사이 기다리는 날', 'Thời gian chờ giữa công đoạn'), L('앞 공정이 끝나고 다음 공정을 시작하기까지의 근무일. 원료 · 부자재 입고 → 사출 · 리필 은 자재가 그만큼 먼저 와야 하는 날입니다.', 'Số ngày làm từ khi xong công đoạn trước đến công đoạn sau. Nhập NL → ép · lõi = vật tư phải đến trước bấy nhiêu ngày.'), waitTbl),
       sec(L('근무 달력 (쉬는 날 · 일하는 날 · 잔업)', 'Lịch làm việc (nghỉ · làm · tăng ca)'), null, h('div', h('div', { class: 'toolbar' }, sun), calRows.length ? calTbl : h('div', { class: 'empty' }, L('일요일 말고 다른 날이 없습니다.', 'Chưa có ngày nào khác Chủ nhật.')),
@@ -264,7 +267,7 @@
     const st = ERP.state.plan = ERP.state.plan || {};
     if (!st.tab) st.tab = 'orders'; if (st.scope !== 'firm') st.scope = 'all';
     const R = P.run(st.scope), O = P.run(st.scope === 'all' ? 'firm' : 'all');
-    root.appendChild(ERP.pageHead(L('생산 계획', 'Kế hoạch sản xuất'), L('진행 중 수주를 납기 순으로 — 공정별 남은 일 · 끝나는 날 · 출고 가능일 · 모자랄 자재. 하루 능력은 최근 3개월 생산 일보 실적입니다 (대강의 계획).', 'PO đang mở theo hạn giao — việc còn theo công đoạn · ngày xong · ngày xuất · vật tư sẽ thiếu. Năng lực/ngày theo báo cáo 3 tháng gần nhất (kế hoạch sơ bộ).'),
+    root.appendChild(ERP.pageHead(L('생산 계획', 'Kế hoạch sản xuất'), L('진행 중 수주를 납기 순으로 — 공정별 남은 일 · 끝나는 날 · 출고 가능일 · 모자랄 자재. 하루 능력은 최근 3개월 생산 일보에서 가장 잘한 6일의 평균입니다 (대강의 계획).', 'PO đang mở theo hạn giao — việc còn theo công đoạn · ngày xong · ngày xuất · vật tư sẽ thiếu. Năng lực/ngày = 6 ngày liên tiếp tốt nhất trong 3 tháng gần nhất (kế hoạch sơ bộ).'),
       [h('button', { class: 'btn', 'data-plan-xlsx': '1', onclick: () => exportBook(R, O) }, L('엑셀로 받기', 'Tải Excel')), h('button', { class: 'btn', onclick: () => { ERP.state.dataTab = 'import'; ERP.goto('data'); } }, L('기준 자료 양식 올리기', 'Tải file dữ liệu chuẩn'))]));
     const nOf = (s) => (s === st.scope ? R : O).orders.length;
     root.appendChild(h('div', { class: 'toolbar' }, h('div', { class: 'seg' }, [['all', L('PO미정 포함', 'Gồm PO chưa có số')], ['firm', L('확정 PO 만', 'Chỉ PO đã chốt')]].map(o =>
