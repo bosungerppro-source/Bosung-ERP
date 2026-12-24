@@ -313,7 +313,7 @@
   // — ⚙ 품목군을 여러 개 고르면 고른 품목군만 표에 (합계도 그 품목군만). 안 고르면 (전체) 예전처럼 모두. 제목은 그대로
   // 1.15.0 (20차, 사용자 "사출현장재고따로 리필성형 현장재고 따로 조립현장재고 따로 포장 현장재고 따로"): 공정 하나만 고른다 ('모든 공정' 없음 — 공정끼리 더하지 않음).
   //   예전에 '모든 공정' · '기타' 로 둔 위젯은 공정 카드 묶음으로 보인다. 줄 = 품목군까지 · 품목까지 (예전 행 · 열 설정은 읽지 않음)
-  reg('floor_stock', { ko: '현장 재고 (공정별 현재 재고)', vi: 'Tồn hiện trường (theo công đoạn)', dko: '현장 재고 위의 공정 카드와 같은 현재 재고 (기본 조립). ⚙ 에서 공정 · 품목군 · 줄을 고르고, 공정마다 하나씩 넣을 수 있습니다', dvi: 'Tồn hiện tại như thẻ công đoạn ở trang Tồn hiện trường (mặc định lắp ráp). ⚙ chọn công đoạn · nhóm · hàng', cat: 'stock', w: 1, sizes: [1, 2, 3, 4], multi: true,
+  reg('floor_stock', { ko: '현장 재고 (공정별 현재 재고)', vi: 'Tồn hiện trường (theo công đoạn)', dko: '공정별 현재 재고. 조립은 포장 전 반제품만 (기본). ⚙ 에서 공정 · 품목군 · 줄을 고르고, 공정마다 하나씩 넣을 수 있습니다', dvi: 'Tồn hiện tại theo công đoạn. Lắp ráp: chỉ bán thành phẩm chưa đóng gói (mặc định). ⚙ chọn công đoạn · nhóm · hàng', cat: 'stock', w: 1, sizes: [1, 2, 3, 4], multi: true,
     defaults: { proc: 'ASM', rows: 'std' },
     opts: [{ k: 'proc', ko: '공정 (기본 조립)', vi: 'Công đoạn (mặc định lắp ráp)', options: () => ERP.pivot.PROC_OPTS() },
       { k: 'divs', ko: '품목군', vi: 'Nhóm', multi: true, options: (v, keep) => ERP.pivot.linesOf((v || {}).proc, keep).map(k => [k, ERP.pivot.lineName(k)]) },

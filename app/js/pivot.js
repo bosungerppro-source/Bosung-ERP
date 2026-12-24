@@ -70,9 +70,10 @@
   P.hasLine = (s, ln) => parts(s, 'all').some(x => x[0] === ln);
   const lastLog = () => DB.memo('pivot.lastLog', ['prod_log'], () => { const m = {}; DB.rows('prod_log').forEach(r => { if (r && r.process && r.date && (!m[r.process] || r.date > m[r.process])) m[r.process] = r.date; }); return m; });
   /** 카드 계산: { proc, lay, itemMode, cols, rows, rowTot, tots, units, items, neg, kinds } */
-  P.buildCard = function (proc, cfg) {
+  P.buildCard = function (proc, cfg, semi) {   // semi (종합 현황 조립 위젯, 1.18.9): 조립한 뒤 포장 전 품목 (ASSY) 만, 이름은 '반제품'
     cfg = cleanCfg(cfg); const lay = layOf(proc); const itemMode = cfg.rows === 'item' || lay.rows === 'item';
-    const list = floorRows().filter(s => P.procOf(s) === proc);
+    const list = floorRows().filter(s => P.procOf(s) === proc && (!semi || cls(s).kind === 'ASSY'));
+    const kName = (k) => (semi && k === 'ASSY' ? L('반제품', 'Bán thành phẩm') : INV.floorKindName(k));
     const rowMap = new Map(), colMap = new Map(); let items = 0, neg = 0; const kinds = new Set();
     const addCell = (r, ck, v, fl) => { let x = r.cells.get(ck); if (!x) r.cells.set(ck, x = { v: 0, open: 0, prod: 0, use: 0, oth: 0, flow: true });
       x.v = r4(x.v + v); if (fl) { x.open = r4(x.open + fl.open); x.prod = r4(x.prod + fl.prod); x.use = r4(x.use + fl.use); x.oth = r4(x.oth + fl.oth); } else x.flow = false; };
@@ -112,11 +113,11 @@
     const units = Array.from(new Set(rows.map(r => r.unit).concat(cols.map(x => x.unit)).filter(Boolean))).sort();
     const multiUnit = units.length > 1;
     const colUnits = new Set(cols.map(x => x.unit).filter(Boolean));
-    cols.forEach(x => { x.label = x.k === '_' ? L('현재 재고', 'Tồn hiện tại') : x.lineKey !== undefined ? P.lineName(x.lineKey) : INV.floorKindName(x.kind) + (colUnits.size > 1 || (x.kind === 'BOX' || x.kind === 'SET') ? ' (' + x.unit + ')' : ''); });
+    cols.forEach(x => { x.label = x.k === '_' ? L('현재 재고', 'Tồn hiện tại') : x.lineKey !== undefined ? P.lineName(x.lineKey) : kName(x.kind) + (colUnits.size > 1 || (x.kind === 'BOX' || x.kind === 'SET') ? ' (' + x.unit + ')' : ''); });
     rows.forEach(r => {
-      const base = itemMode ? r.k : r.kind !== undefined ? INV.floorKindName(r.kind) : P.lineName(r.lineKey);
+      const base = itemMode ? r.k : r.kind !== undefined ? kName(r.kind) : P.lineName(r.lineKey);
       r.label = base + (multiUnit && r.unit ? ' · ' + r.unit : '');
-      r.title = itemMode ? r.k + (r.name ? ' · ' + r.name : '') + (r.kind ? ' · ' + INV.floorKindName(r.kind) : '') + ' · ' + (r.multi ? L('일보 품목군별', 'theo nhóm báo cáo') : P.lineName(r.line)) : r.label;
+      r.title = itemMode ? r.k + (r.name ? ' · ' + r.name : '') + (r.kind ? ' · ' + kName(r.kind) : '') + ' · ' + (r.multi ? L('일보 품목군별', 'theo nhóm báo cáo') : P.lineName(r.line)) : r.label;
       r.tot = r4(Array.from(r.cells.values()).reduce((a, x) => a + x.show, 0));
     });
     const rOrd = (r) => (itemMode ? 0 : r.kind !== undefined ? kindOrder(r.kind) : lineOrder(r.lineKey));
@@ -295,11 +296,11 @@
   P.widget = function (o) {
     o = o || {}; const one = PROCS().includes(o.proc); const ps = one ? [o.proc] : PROCS();
     const cfgOf = () => cleanCfg({ rows: o.rows === 'item' ? 'item' : 'std', divs: one ? o.divs : [], scope: 'all' });
-    const ds = ps.map(p => P.buildCard(p, cfgOf())).filter(d => one || d.rows.length);
+    const ds = ps.map(p => P.buildCard(p, cfgOf(), p === 'ASM')).filter(d => one || d.rows.length);
     const els = ds.map(d => (one ? null : h('h3', { class: 'fpiv-wh' }, P.procLabel(d.proc)))).map((x, i) => [x, ds[i].rows.length ? P.tableEl(ds[i]) : h('div', { class: 'empty' }, L('재고가 없습니다.', 'Không có tồn.'))]);
     const units = Array.from(new Set([].concat(...ds.map(d => d.units))));
     return { title: one ? P.title(o.proc) : L('현장 재고 (공정마다)', 'Tồn hiện trường (từng công đoạn)'), els: [].concat(...els).filter(Boolean),
-      help: [one && units.length === 1 ? L('단위 ', 'Đơn vị ') + units[0] : null, L('현재 재고', 'Tồn hiện tại'), one ? null : L('⚙ 에서 공정 하나를 고르세요', 'Chọn một công đoạn ở ⚙')].filter(Boolean).join(' · ') };
+      help: [one && units.length === 1 ? L('단위 ', 'Đơn vị ') + units[0] : null, o.proc === 'ASM' ? L('반제품 = 조립한 수량 − 포장한 수량 (현장 실사 · 조정 포함)', 'BTP = đã lắp − đã đóng gói (gồm kiểm kê · điều chỉnh)') : L('현재 재고', 'Tồn hiện tại'), one ? null : L('⚙ 에서 공정 하나를 고르세요', 'Chọn một công đoạn ở ⚙')].filter(Boolean).join(' · ') };
   };
 
   /** 현장 재고 위 영역: 공정 카드 + 원재료 환산 + 아래 줄 (p_stock.js stockTab 이 부름) */

@@ -78,6 +78,8 @@ const FLOOR = '2026-08-31', EC = '2026-06-30';
   //   사용자 2026-11-06 "사출현장재고따로 리필성형 현장재고 따로 조립현장재고 따로 포장 현장재고 따로" · "이카운터에서 가져온 erp코드는 무시하고 너가 만들어"
   //   그래서 예전 1~6 (표 추가 · 순서 · 지우기 · 공정 더하기 · 행/열 고르기 · 월 열) 은 새 규칙 시험 하나로 바꿨다.
   const ASM_ROWS = [['Mini', '120', '·'], ['Dial', '40', '·'], ['Pencil', '·', '40'], ['품목군 미지정', '5', '·'], ['합계', '165', '40']];
+  // 1.18.9 (사용자 "조립품 아니고 반제품으로 … 부속품칸은 없애줘야지. 종합현황에서 보는거다"): 종합 현황 위젯 = 반제품 (조립품) 칸 하나
+  const SEMI_ROWS = [['Mini', '120'], ['Dial', '40'], ['품목군 미지정', '5'], ['합계', '165']]; const SEMI_HELP = '단위 PCS · 반제품 = 조립한 수량 − 포장한 수량 (현장 실사 · 조정 포함)';
   await sec('1. (1.15.0) 현장 재고 위 = 공정 카드 — 공정끼리 · 구분끼리 · 단위끼리 더하지 않음 · 단계 카드 없음', async () => {
     await floor();
     const c = await cards(); const by = Object.fromEntries(c.map(x => [x.id, x]));
@@ -108,7 +110,7 @@ const FLOOR = '2026-08-31', EC = '2026-06-30';
     await A.click('.modal .wgal-item:has(b:text-is("현장 재고 (공정별 현재 재고)")) button'); await settle();
     const wOf = () => ev(() => Array.from(document.querySelectorAll('.wgrid .w[data-id=floor_stock]')).map(el => ({ title: el.querySelector('h2').textContent, head: Array.from(el.querySelectorAll('thead th')).map(t => t.innerText.trim()), rows: Array.from(el.querySelectorAll('tbody tr')).map(tr => Array.from(tr.children).map(td => td.innerText.trim())), w: el.dataset.w, help: (el.querySelector('p.help') || {}).textContent })));
     let w = await wOf();
-    eq('추가한 위젯 = 조립 재고 · 품목군 × 구분 (현장 재고 위 카드와 같은 숫자) · 가로 1칸 · 단위 PCS', w, [{ title: '조립 재고', head: ['품목군 \\ 구분', '조립품', '부속품'], rows: ASM_ROWS, w: '1', help: '단위 PCS · 현재 재고' }]);
+    eq('추가한 위젯 = 조립 재고 · 품목군 × 구분 (현장 재고 위 카드와 같은 숫자) · 가로 1칸 · 단위 PCS', w, [{ title: '조립 재고', head: ['품목군', '반제품'], rows: SEMI_ROWS, w: '1', help: SEMI_HELP }]);
     await A.click('.wgrid .w[data-id=floor_stock] .wbar button[title="위젯 설정"]'); await A.waitForSelector('.modal select');
     const opts = await ev(() => Array.from(document.querySelectorAll('.modal select')).map(s => Array.from(s.options).map(o => o.textContent)));
     eq('⚙: 공정 (하나만 — 모든 공정 없음, 1.15.0) · 줄', opts, [['사출', '리필 성형', '조립', '종이 권취', '포장'], ['품목군까지', '품목 (색) 까지']]);
@@ -138,15 +140,15 @@ const FLOOR = '2026-08-31', EC = '2026-06-30';
     const tick = async (sel) => { await A.click('.modal [data-k="divs"] ' + sel + ' input'); await A.waitForTimeout(100); };
     const openDlg = async () => { await A.click('.wgrid .w[data-id=floor_stock] .wbar button:has-text("⚙")'); await A.waitForSelector('.modal select'); };
     const procTo = async (p) => { await ev((x) => { const s = document.querySelector('.modal select'); s.value = x; s.dispatchEvent(new Event('change')); }, p); await A.waitForTimeout(100); };
-    const ALL = ASM_ROWS; const PICK = [['Mini', '120', '·'], ['Pencil', '·', '40'], ['합계', '120', '40']];
-    eq('처음: 조립 재고 = Mini · Dial · Pencil · 품목군 미지정 · 칸마다 합계', (await wOf()).rows, ALL);
+    const ALL = SEMI_ROWS; const PICK = [['Mini', '120'], ['합계', '120']];
+    eq('처음: 조립 재고 = 반제품 Mini · Dial · 품목군 미지정 · 합계 (부속품만 있는 Pencil 줄 없음)', (await wOf()).rows, ALL);
     await openDlg();
     eq('⚙ 에 품목군: 전체 (켜짐) + 조립 재고에 있는 품목군 Mini · Dial · Pencil · 품목군 미지정 (꺼짐)', await dlg(), { label: '품목군', all: true, opts: [['MINI', 'Mini', false], ['REG', 'Dial', false], ['PEN', 'Pencil', false], ['', '품목군 미지정', false]] });
     eq('공정 · 품목군 · 줄 고르기 (1.15.0: 행 · 열 대신 줄)', await ev(() => Array.from(document.querySelectorAll('.modal .field > label')).map(l => l.textContent)), ['공정 (기본 조립)', '품목군', '줄']);
     await tick('[data-v="MINI"]'); await tick('[data-v="PEN"]');
     eq('Mini · Pencil 을 고르면 (여러 개) 전체는 꺼짐', await dlg(), { label: '품목군', all: false, opts: [['MINI', 'Mini', true], ['REG', 'Dial', false], ['PEN', 'Pencil', true], ['', '품목군 미지정', false]] });
     await A.click('.modal .modal-foot button.primary'); await settle();
-    eq('저장 → 고른 품목군만: Mini 조립품 120 · Pencil 중간품 40 (제목 · 머리 그대로)', await wOf(), { title: '조립 재고', head: ['품목군 \\ 구분', '조립품', '부속품'], rows: PICK });
+    eq('저장 → 고른 품목군만: Mini 반제품 120 (제목 · 머리 그대로)', await wOf(), { title: '조립 재고', head: ['품목군', '반제품'], rows: PICK });
     eq('위젯 설정에 저장 (공정 · 품목군)', await ev(() => { const o = ERP.dashLayout().find(x => x.id === 'floor_stock').o; return [o.proc, o.divs]; }), ['ASM', ['MINI', 'PEN']]);
     await ev(() => { ERP.state.dashEdit = false; ERP.render(); }); await settle();
     eq('편집을 끝내도 고른 것만', (await wOf()).rows, PICK);
