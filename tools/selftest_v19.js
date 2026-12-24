@@ -295,6 +295,13 @@ const tmp = (p) => fs.mkdtempSync(path.join(os.tmpdir(), p));
     const rowsOf = () => ev(() => Object.fromEntries(ERP.buy.rows().map(r => [r.code, [r.byMrp, r.mrpNeed === null ? null : Math.round(r.mrpNeed * 100) / 100, r.total, r.status, r.sug]])));
     eq('수주에 쓰는 품목: 원료 (180.48 + 50 − 5 → 10 단위 230) · 케이스 (3,960 − 1,000 = 2,960) · 카톤 (330 + 100 → 50 단위 450) / 수주에 안 쓰는 WAX-9 = 예전 (안전재고 100)', await rowsOf(),
       { 'CASE-M': [true, 3960, 1000, 'need', 2960], 'CTN-M': [true, 330, 0, 'need', 450], 'RES-1': [true, 180.48, 5, 'need', 230], 'WAX-9': [false, null, 0, 'need', 100] });
+    // 1.18.7: AI 비서 "PO 대비 지금 주문할 원자재" = 수주에 모자란 양만 (안전재고 빼고 — 사용자 선택)
+    const ai = await ev(() => { const T = ERP.ai.tools, f = (a) => a.map(m => [m.code, m.po_need, m.stock, m.incoming, m.po_short]); const r = T.po_order_need({}), u = T.po_order_need({ kind: 'sub' }), A = ERP.ai.localAnswer, a = A('PO 대비 지금 주문해야 되는 원자재량 알려줘');
+      const keep = JSON.parse(JSON.stringify(ERP.db.rows('items'))); ERP.db.replace('items', keep.filter(i => i.code !== 'RES-1')); const g = T.po_order_need({}), gt = A('PO 대비 지금 주문해야 되는 원자재량 알려줘').text; ERP.db.replace('items', keep);
+      return { raw: f(r.short_for_po), sub: f(u.short_for_po).filter(x => /^(CASE|CTN)-M$/.test(x[0])).sort(), one: f(T.po_order_need({ query: 'case-m' }).matches), none: T.po_order_need({ query: 'ZZZ' }).error, text: a.text, act: a.actions.length, code: A('CASE-M 얼마나 주문해야 해?').text, gone: [g.short_for_po_count, g.not_registered.map(x => x.code)], gt }; });
+    eq('AI 비서: 원자재는 수주에 모자란 RES-1 175.5 만 (안전재고 WAX-9 는 안 나옴) · 부자재', [ai.raw, ai.sub], [[['RES-1', 180.5, 5, 0, 175.5]], [['CASE-M', 3960, 1000, 0, 2960], ['CTN-M', 330, 0, 0, 330]]]);
+    ok('AI 비서: 코드 하나 (부자재도) · 없는 코드 · 답 글 · 버튼', ai.one.length === 1 && /no open order/.test(ai.none) && /원자재 — 1종/.test(ai.text) && /RES-1.*주문할 양 175\.5 kg/.test(ai.text) && ai.act === 2, ai);
+    ok('AI 비서: 품목에 없는 코드는 "모자람 없음"으로 숨기지 않고 따로 알림', ai.gone[0] === 0 && ai.gone[1].includes('RES-1') && /등록되지 않아.*RES-1/.test(ai.gt) && !/더 주문할 것이 없습니다/.test(ai.gt.split('⚠')[0]), ai);
     await ev(async () => { ERP.db.setSetting('buyMrpScope', 'firm'); await ERP.db.flush(); });
     eq('확정 PO 만: 원료 168.96 → 220 · 케이스 3,720 → 2,720', await rowsOf(), { 'CASE-M': [true, 3720, 1000, 'need', 2720], 'CTN-M': [true, 310, 0, 'need', 450], 'RES-1': [true, 168.96, 5, 'need', 220], 'WAX-9': [false, null, 0, 'need', 100] });
     await ev(async () => { ERP.db.setSetting('buyMrpScope', 'all'); ERP.db.add('buy_orders', { date: '2026-01-02', code: 'RES-1', qty: 200, unit: 'kg', status: 'open', src: 'erp' }); await ERP.db.flush(); });

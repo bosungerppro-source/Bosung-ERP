@@ -350,7 +350,7 @@
   let panel, msgBox, input, modeEl, titleEl, built = false;
   const scroll = () => { if (msgBox) msgBox.scrollTop = msgBox.scrollHeight; };
   const TOOL_LABEL = { briefing: ['브리핑 준비', 'Chuẩn bị bản tin'], overview: ['현황 확인', 'Xem tổng quan'], find_orders: ['수주 조회', 'Tra cứu PO'], get_po: ['PO 상세 조회', 'Chi tiết PO'], material_stock: ['자재 재고 조회', 'Tra cứu tồn NVL'],
-    production_summary: ['생산 실적 집계', 'Tổng hợp sản xuất'], quality_downtime: ['불량·정지 집계', 'Tổng hợp lỗi/dừng máy'], reorder: ['발주 필요 확인', 'Kiểm tra cần đặt hàng'], mrp: ['자재 소요량 계산', 'Tính nhu cầu NVL'], production_plan: ['생산 계획 계산', 'Tính kế hoạch sản xuất'] };
+    production_summary: ['생산 실적 집계', 'Tổng hợp sản xuất'], quality_downtime: ['불량·정지 집계', 'Tổng hợp lỗi/dừng máy'], reorder: ['발주 필요 확인', 'Kiểm tra cần đặt hàng'], po_order_need: ['수주 대비 주문량 계산', 'Tính lượng cần đặt theo PO'], mrp: ['자재 소요량 계산', 'Tính nhu cầu NVL'], production_plan: ['생산 계획 계산', 'Tính kế hoạch sản xuất'] };
 
   // ---------- rich answers: built-in mode blocks · AI-mode Markdown (tables, lists, ※ comments). DOM only (no innerHTML) ----------
   const NUMV = /^[-+−]?[\d.,]+\s*(%|pcs|set|kg|건|종|개|CT|PCS|SET|đơn|mã|phút|분)?$/i;
@@ -426,6 +426,7 @@
   function defaultChips() {
     return [[L('☀ 오늘 브리핑', '☀ Bản tin hôm nay'), L('오늘 브리핑', 'Bản tin hôm nay')],
       [L('납기 위험 PO', 'PO sắp/quá hạn'), L('7일 내 납기이거나 지연된 PO를 알려줘', 'Cho tôi các PO đến hạn trong 7 ngày hoặc đã trễ')],
+      [L('PO 대비 주문할 원자재', 'Nguyên liệu cần đặt theo PO'), L('PO 대비 지금 주문해야 되는 원자재량을 알려줘', 'Cần đặt bao nhiêu nguyên liệu cho các PO?')],
       [L('안전재고 미달 자재', 'NVL dưới tồn an toàn'), L('안전재고보다 부족한 원부자재를 알려줘', 'NVL nào đang dưới mức tồn an toàn?')],
       [L('어제 생산 요약', 'Sản lượng hôm qua'), L('어제 공정별 생산량을 요약해줘', 'Tóm tắt sản lượng theo công đoạn hôm qua')]];
   }

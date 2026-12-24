@@ -106,6 +106,10 @@
     plan: [/언제\s*(쯤\s*)?(끝나|끝날|끝내|완료|다\s*만들|나와|나올|출고|선적|마무리)|완료\s*(예정|예상)|출고\s*(가능|예정)|생산\s*계획|작업\s*(계획|일정)|병목|케파|캐파|생산\s*능력|공정\s*(부하|능력)|며칠\s*(걸|더\s*걸)|늦어질|지연\s*(예상|될)|납기\s*(를\s*)?(못|안)\s*(맞|지키)/,
       /khi nao (thi )?(xong|hoan thanh|lam xong|giao|xuat)|bao gio (thi )?(xong|hoan thanh|giao|xuat)|du kien (xong|hoan thanh|giao|xuat|tre)|se (bi )?tre|ke hoach (san xuat|sx)|nang luc (san xuat|sx|cong doan)|\bnghen\b|nut that|bottleneck|capacity|production plan|when (will|can) .*(finish|be done|ship|be ready)|will be late/],
     planMat: [/모자랄|부족할|모자라게\s*될|부족하게\s*될|수주\s*(대비|에\s*비해)|발주\s*마감|언제까지\s*(발주|주문)/, /se thieu|thieu cho (don|po)|han dat hang|will run short|run out for (the )?orders/],
+    // 1.18.7: "PO 대비 지금 주문해야 되는 원자재량" — 주문하다 + 자재 + (수주 대비 · 지금 · 얼마 · 원자재)
+    buyVerb: [/발주|구매|구입|사야|주문\s*(해야|할|필요|량|수량|하면)/, /(can|phai|nen) (dat|mua)|dat (mua|them|bao nhieu)|to order|need to (order|buy)|should (we |i )?(order|buy)/],
+    matWord: [/원자재|원재료|원부자재|부자재|자재|원료|안료|핫\s*포일/, /nguyen (vat )?lieu|\bnvl\b|vat tu|(raw )?materials?|\bfoil\b/],
+    vsPo: [/(po|수주|오더|주문)\s*(대비|기준|에\s*맞|만큼|를\s*위)|지금|얼마|몇|주문\s*(량|수량)|원자재|원재료/, /(cho|theo|so voi) (cac )?(po|don)|bao nhieu|bay gio|for (the |open )?(po|orders)|how much|right now/],
     help: [/도움말|도와|뭘\s*(할|물어)|무엇을|기능|사용법/, /giup|lam duoc gi|huong dan|\bhelp\b|what can you/],
     greet: [/^(안녕|하이|반가|헬로)/, /^(xin chao|chao|hello|hi|hey)\b/],
     thanks: [/고마|감사/, /cam on|thanks|thank you/],
@@ -139,13 +143,15 @@
     const k = q.k;
     if (!q.raw) return { name: 'help' };
     if (k.plan && (q.po || q.item) && !k.mrp) return { name: 'plan', query: q.po || q.item };   // 19차: "5100363914 언제 끝나?" = 생산 계획의 그 줄
-    if (q.po) return k.mrp ? { name: 'mrp', po: q.po } : { name: 'po', po: q.po };
+    const buyMat = k.buyVerb && k.matWord && k.vsPo && !/언제|마감|안전\s*재고/.test(q.low) && !/khi nao|han dat|ton an toan|safety/.test(q.f);   // 언제까지 · 발주 마감 → plan_mat, 안전재고 → reorder
+    if (q.po) return k.mrp || buyMat ? { name: 'mrp', po: q.po } : { name: 'po', po: q.po };
     if (q.item) {
       if (k.mrp) return { name: 'mrp', item: q.item };
       if ((k.stock || k.lowStock) && q.matCode) return { name: 'material', query: q.matCode };   // 품번 + 재고 = 그 품목의 재고 (수주 목록이 아님)
       return { name: 'orders', query: q.item, status: 'all', title: 'item' };
     }
-    if (q.matCode) return { name: 'material', query: q.matCode };
+    if (q.matCode) return k.buyVerb && ERP.buy ? { name: 'po_order', kind: 'all', query: q.matCode } : { name: 'material', query: q.matCode };
+    if (buyMat) return { name: 'po_order', kind: /원부자재/.test(q.low) || (/부자재|핫\s*포일/.test(q.low) && /원자재|원재료|원료|안료/.test(q.low)) ? 'all' : /부자재|핫\s*포일/.test(q.low) || /vat tu|foil|sub.?material/.test(q.f) ? 'sub' : 'raw' };
     if (k.planMat) return { name: 'plan_mat' };
     if (k.plan) return { name: 'plan' };
     if (k.brief) return { name: 'briefing' };
@@ -415,8 +421,8 @@
   function fmtHelp(c, pre) {
     const { s } = c, X = [];
     if (pre) X.push(B.p(pre));
-    X.push(B.p(s('이렇게 물어보세요:', 'Bạn có thể hỏi:')), B.list(s('오늘 브리핑|납기 위험 PO / 납기 경과 PO / 오래된 지연 PO|PO번호 (예: 5100356783) 또는 품번|안전재고 미달 자재 / HDPE 재고 / 발주 필요한 자재|어제 생산 요약 / 이번 주 포장 실적 / 조립 지난주 실적|어제 불량률 / 설비 정지 시간|5100356783 자재 소요량|5100356783 언제 끝나? / 늦어질 수주 / 병목 공정 / 모자랄 자재',
-      'Bản tin hôm nay|PO sắp đến hạn / PO quá hạn / PO quá hạn lâu|Số PO (vd: 5100356783) hoặc mã hàng|NVL dưới tồn an toàn / tồn HDPE / NVL cần đặt hàng|Sản lượng hôm qua / đóng gói tuần này / lắp ráp tuần trước|Tỷ lệ lỗi hôm qua / thời gian dừng máy|Nhu cầu NVL của PO 5100356783|PO 5100356783 khi nào xong? / PO sẽ trễ / công đoạn nghẽn / vật tư sẽ thiếu').split('|')));
+    X.push(B.p(s('이렇게 물어보세요:', 'Bạn có thể hỏi:')), B.list(s('오늘 브리핑|납기 위험 PO / 납기 경과 PO / 오래된 지연 PO|PO번호 (예: 5100356783) 또는 품번|안전재고 미달 자재 / HDPE 재고 / 발주 필요한 자재|PO 대비 지금 주문해야 되는 원자재 / 부자재|어제 생산 요약 / 이번 주 포장 실적 / 조립 지난주 실적|어제 불량률 / 설비 정지 시간|5100356783 자재 소요량|5100356783 언제 끝나? / 늦어질 수주 / 병목 공정 / 모자랄 자재',
+      'Bản tin hôm nay|PO sắp đến hạn / PO quá hạn / PO quá hạn lâu|Số PO (vd: 5100356783) hoặc mã hàng|NVL dưới tồn an toàn / tồn HDPE / NVL cần đặt hàng|Cần đặt bao nhiêu nguyên liệu cho các PO|Sản lượng hôm qua / đóng gói tuần này / lắp ráp tuần trước|Tỷ lệ lỗi hôm qua / thời gian dừng máy|Nhu cầu NVL của PO 5100356783|PO 5100356783 khi nào xong? / PO sẽ trễ / công đoạn nghẽn / vật tư sẽ thiếu').split('|')));
     return X;
   }
 
@@ -468,6 +474,28 @@
       line: (m) => '▸ ' + m.code + ' ' + (m.name || '') + ': ' + s('모자람 ', 'thiếu ') + c.n(m.short, 1) + ' ' + (m.unit || '') + ' · ' + s('필요 ', 'cần ') + (m.need_date || '–') + (m.order_by ? s(' · 발주 마감 ', ' · hạn đặt ') + m.order_by : '') + ' · ' + mName(m.judge, c),
       cell: (m) => [{ v: m.code, b: 1 }, String(m.name || '').slice(0, 26), { v: c.n(m.short, 1) + ' ' + (m.unit || ''), tone: 'bad' }, m.need_date || '–', m.order_by || '–', { v: mName(m.judge, c), tone: m.judge === 'late' ? 'bad' : m.judge === 'week' || m.judge === 'nolead' ? 'warn' : '' }] }));
     X.push(planBasis(c));
+    return X;
+  }
+
+  /** 1.18.7: 수주 (PO) 대비 지금 주문할 자재 — 수주에 모자란 양만 (사용자 선택) */
+  function fmtPoOrder(r, c, one) {
+    const { s } = c; const kn = r.kind === 'raw' ? s('원자재', 'nguyên liệu') : r.kind === 'sub' ? s('부자재', 'phụ liệu') : s('원부자재', 'NVL');
+    if (r.error) return [B.p(s('진행 중 수주에 쓰지 않거나 BOM 에 없는 코드입니다: ', 'Mã này không dùng cho PO đang mở hoặc không có trong BOM: ') + (one || ''))];
+    const v1 = (v, m) => c.n(/^(kg|g|l)$/i.test(m.unit || '') ? v : Math.ceil(v - 1e-9) || 0, 1), u = (v, m) => (v1(v, m) + ' ' + (m.unit || '')).trim(), nm = (m) => String((c.lang !== 'vi' && m.name_kr) || m.name || '');   // 개수는 올림
+    const table = (rows, total) => B.table([{ l: s('코드', 'Mã') }, { l: s('품명', 'Tên') }, { l: s('수주 필요', 'PO cần'), num: 1 }, { l: s('재고', 'Tồn'), num: 1 }, { l: s('입고 대기', 'Chờ nhập'), num: 1 }, { l: s('주문할 양', 'Cần đặt'), num: 1 }], rows, { more: moreTxt(total, rows.length, c),
+      line: (m) => '▸ ' + m.code + ' ' + nm(m) + ': ' + s('주문할 양 ', 'cần đặt ') + u(m.po_short, m) + ' (' + s('필요 ', 'cần ') + v1(m.po_need, m) + ' · ' + s('재고 ', 'tồn ') + v1(m.stock, m) + ' · ' + s('입고 대기 ', 'chờ nhập ') + v1(m.incoming, m) + ')',
+      cell: (m) => [{ v: m.code, b: 1 }, nm(m).slice(0, 26), v1(m.po_need, m), v1(m.stock, m), v1(m.incoming, m), { v: u(m.po_short, m), b: 1, tone: m.po_short > 0 ? 'bad' : '' }] });
+    const notes = (rows) => { const alt = rows.filter(m => m.covered_by_alternates);
+      return [B.note(s('주문할 양 = 진행 중 수주를 모두 만들 양 − 재고 − 입고 대기. 안전재고는 넣지 않았습니다.', 'Cần đặt = lượng cần cho mọi PO đang mở − tồn − chờ nhập. Không gồm tồn an toàn.') + (r.scope === 'all' ? s(' PO 번호가 없는 수주도 넣었습니다.', ' Gồm cả đơn chưa có số PO.') : ''))]
+        .concat(alt.length ? [B.note(s('대체 자재로 메운 양을 뺐습니다: ', 'Đã trừ phần dùng mã thay thế: ') + alt.map(m => m.code + ' ← ' + m.alternates.join(', ') + ' ' + u(m.covered_by_alternates, m)).join(' · '))] : []); };
+    if (one) return [B.h(one + ' · ' + s('수주 대비 주문할 양', 'Lượng cần đặt theo PO')), table(r.matches, r.matches.length)].concat(notes(r.matches));
+    const X = [B.h(s('수주 대비 지금 주문할 ', 'Cần đặt ngay theo PO: ') + kn + ' — ' + s(`${c.n(r.short_for_po_count)}종`, `${c.n(r.short_for_po_count)} mã`))];
+    if (r.short_for_po_count) X.push(table(r.short_for_po, r.short_for_po_count));
+    else if (!r.checked) X.push(B.p(s('수주에 쓰는 자재를 BOM 에서 찾지 못해 계산하지 못했습니다. "부족 없음"이 아닙니다.', 'Không tìm thấy vật tư trong BOM của các PO nên không tính được. Đây KHÔNG phải "không thiếu".')));
+    else X.push(B.p(r.not_registered_count || r.items_without_bom_count ? s('재고를 아는 자재는 모두 충분합니다. 아래 ⚠ 코드는 확인이 필요합니다.', 'Vật tư biết tồn đều đủ. Hãy kiểm tra các mã ⚠ bên dưới.') : s('재고와 입고 대기 주문으로 진행 중 수주를 모두 만들 수 있습니다. 지금 더 주문할 것이 없습니다.', 'Tồn + hàng chờ nhập đủ cho mọi PO đang mở. Hiện chưa cần đặt thêm.')));
+    X.push(...notes(r.short_for_po));
+    if (r.not_registered_count) X.push(B.note(s(`⚠ 품목에 등록되지 않아 재고를 모르는 코드 ${c.n(r.not_registered_count)}개 (필요한 양): `, `⚠ ${c.n(r.not_registered_count)} mã chưa đăng ký nên không biết tồn (lượng cần): `) + r.not_registered.slice(0, 12).map(m => m.code + ' ' + c.n(m.po_need, 1)).join(' · ') + (r.not_registered_count > 12 ? ' …' : '')));
+    if (r.items_without_bom_count) X.push(B.note(s(`⚠ BOM 이 없어 계산에 못 넣은 코드 ${c.n(r.items_without_bom_count)}개: `, `⚠ ${c.n(r.items_without_bom_count)} mã không có BOM nên chưa tính: `) + r.items_without_bom.slice(0, 8).join(', ') + (r.items_without_bom_count > 8 ? ' …' : '')));
     return X;
   }
 
@@ -524,6 +552,7 @@
         if (!r.total && I.parts && I.parts.length > 1) for (const p of I.parts.slice().sort((a, b) => b.length - a.length)) { const t = T.material_stock({ query: p, limit: 12 }); if (t.total) { r = t; used = p; break; } }
         if (!r.total) { X = P(s(`"${I.query}"에 맞는 품목을 찾지 못했습니다. 품목코드(예: R-101, BM09)나 ERP CODE·이름의 일부로 다시 물어보세요.`, `Không tìm thấy mã phù hợp "${I.query}". Hãy thử mã (vd: R-101, BM09), ERP CODE hoặc một phần tên.`)); break; }
         X = fmtStockList(r, s('재고', 'Tồn kho') + ' · ' + used, c); actions = [stockPage(r.rows)]; const top = r.rows[0]; if (top) actions.unshift(act(c, top.code + ' 상세', 'Chi tiết ' + top.code, () => ERP.materialDetail(top.code))); break; }
+      case 'po_order': { const r = T.po_order_need({ kind: I.kind, query: I.query, limit: 40 }); X = fmtPoOrder(r, c, I.query); actions = [pages.planMat, act(c, '해외 주문 열기', 'Mở Đặt nước ngoài', () => ERP.goStock('buy'))]; break; }
       case 'reorder': { const r = T.reorder({ limit: 15 }); X = fmtReorder(r, c); actions = [pages.reorder]; break; }
       case 'production': {
         const per = q.period; let res = T.production_summary({ from: per.from, to: per.to, process: q.process || undefined }), fb = '';

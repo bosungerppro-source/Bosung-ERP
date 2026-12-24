@@ -161,6 +161,22 @@
         materials_without_safety_set: all.filter(s => s.m && !(s.safety > 0)).length, rows: list.slice(0, clampLim(a.limit, 15)).map(s => Object.assign(matRow(s, mult), { target: r1(s.safety * mult) }, s.m && s.m.buy ? { overseas: true, lead_days: ERP.buy ? ERP.buy.leadOf(s.m) : undefined } : {})) };
     },
 
+    /** 1.18.7 (사용자 "ai 비서에 po대비 지금 주문해야되는 원자재량을 알려주는것도 만들어줘" · "수주에 모자란 양만"): 진행 중 수주를 모두 만들 양 − 재고 − 입고 대기 (− 대체 자재) — 생산 계획 → 자재와 같은 숫자, 안전재고는 넣지 않음 */
+    po_order_need(a) {
+      const PL = ERP.plan; if (!PL) return { error: 'order calculation is not available in this version' };
+      const kind = ['raw', 'sub', 'all'].indexOf(a.kind) >= 0 ? a.kind : 'raw'; const scope = ERP.buy ? ERP.buy.mrpScope() : 'all'; const R = PL.run(scope); const q = clean(a.query).toUpperCase();
+      const row = (m) => { const it = m.item, st = it ? ERP.inv.info(it).stage : ''; const lent = m.alt ? m.alt.reduce((x, v) => x + num(v.qty), 0) : 0;
+        return { code: m.code, name: clean(m.name), name_kr: (it && clean(it.name_kr)) || undefined, kind: st === 'RM' ? 'raw' : st === 'SM' || st === 'CM' ? 'sub' : it ? 'other' : 'not_registered', unit: m.unit || undefined, po_need: r1(m.need), stock: r1(m.stock), incoming: r1(m.inc),
+          covered_by_alternates: lent > 0 ? r1(lent) : undefined, alternates: lent > 0 ? m.alt.map(v => v.code) : undefined, po_short: Math.ceil(m.short * 10 - 1e-6) / 10 || 0, first_short_po: m.first ? m.first.po + ' ' + m.first.item : undefined, need_date: m.first ? m.first.date : undefined, order_by: m.orderBy || undefined }; };
+      const viaRaw = (m) => m.via === 'REF' || m.via === 'INJ';   // 품목에 없는 코드: 리필 · 사출에 쓰면 원자재, 그 밖은 부자재
+      const all = R.mats.map(row); const noBom = Object.keys(R.unknown);
+      const out = { today: F.today(), kind, scope, open_lines: R.orders.length, checked: all.filter(r => kind === 'all' ? r.kind === 'raw' || r.kind === 'sub' : r.kind === kind).length };
+      if (q) { out.matches = all.filter(r => String(r.code).toUpperCase() === q); if (!out.matches.length) out.error = 'no open order needs "' + q + '" (or it is not in any BOM)'; return out; }
+      const shortM = R.mats.filter(m => m.short > 1e-9), short = shortM.slice().sort((x, y) => (y.short / y.need) - (x.short / x.need) || x.code.localeCompare(y.code)).map(row);
+      const list = short.filter(r => r.kind === kind || (kind === 'all' && (r.kind === 'raw' || r.kind === 'sub'))), noItem = shortM.filter(m => !m.item && (kind === 'all' || viaRaw(m) === (kind === 'raw'))).map(row);
+      return Object.assign(out, { short_for_po_count: list.length, short_for_po: list.slice(0, clampLim(a.limit, 40)), not_registered: noItem.slice(0, 40).map(r => ({ code: r.code, po_need: r.po_need })), not_registered_count: noItem.length, items_without_bom: noBom.slice(0, 30), items_without_bom_count: noBom.length });
+    },
+
     mrp(a) {
       let lines = Array.isArray(a.lines) ? a.lines.map(l => ({ code: String(l.code || '').trim(), qty: +l.qty, unit: l.unit || 'set' })).filter(l => l.code && l.qty > 0) : [];
       if (a.po_no) {
@@ -252,6 +268,8 @@
     { name: 'quality_downtime', description: 'Defects and machine stops for a period (default: latest production day): NG rate per process, worst machines by NG quantity, total stop minutes, stop minutes by recorded reason (falls back to the remark) and by machine.', input_schema: S({
       from: { type: 'string', description: 'YYYY-MM-DD' }, to: { type: 'string', description: 'YYYY-MM-DD' }, process: { type: 'string' }, top: { type: 'integer', description: 'rows per ranking (default 5)' } }) },
     { name: 'reorder', description: 'Materials to order: only items with a safety stock set that are below it, with recommended order quantity (safety × multiplier − balance), same as the "발주 필요 목록" screen. Also reports how many materials have NO safety stock (not evaluated). Rows with overseas=true are ordered abroad (자재구매 file items, lead time in days) and are managed in 원부자재 재고 → 해외 주문 instead of that screen.', input_schema: S({ target_multiplier: { type: 'number', description: 'default 1' }, limit: { type: 'integer' } }) },
+    { name: 'po_order_need', description: 'How much raw material must be ordered NOW to make all open orders (PO). po_short = po_need − stock − incoming (ordered, not received) − covered_by_alternates; the same numbers as 생산 계획 → 자재. Safety stock is NOT included (the user asked for the order shortage only; use `reorder` for safety stock). An empty short_for_po with checked > 0 means nothing is short; always mention items_without_bom (orders that could not be calculated) and not_registered (codes used in a BOM that are not in the item master, so stock is unknown). Use for "PO 대비 지금 주문해야 하는 원자재", "what raw material to order for the orders".', input_schema: S({
+      kind: { type: 'string', enum: ['raw', 'sub', 'all'], description: 'raw = raw materials (default), sub = sub-materials / consumables incl. hot foil, all = both' }, query: { type: 'string', description: 'one exact material code' }, limit: { type: 'integer' } }) },
     { name: 'mrp', description: 'Material requirement from the BOM / recipes, netted against stock. Give lines[] (item code, qty, unit) or a po_no (all unfinished lines of that PO). READ warnings: NO_COMPONENTS / NO_BOM mean the requirement could NOT be calculated (never report that as "no shortage"); STOCK_UNKNOWN means some raw materials are not matched to the stock master. kind: raw (kg), semi (pcs), asm.', input_schema: S({
       lines: { type: 'array', items: S({ code: { type: 'string' }, qty: { type: 'number' }, unit: { type: 'string', enum: ['set', 'pcs', 'ea'] } }, ['code', 'qty']) },
       po_no: { type: 'string', description: 'alternative to lines' }, only_short: { type: 'boolean', description: 'only rows with a shortage (default true)' } }) },
