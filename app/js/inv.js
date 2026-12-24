@@ -700,6 +700,7 @@
     const itemOf = (r) => { const code = str(r.code); let item = (str(r.item) && IT.get(r.item)) || (code ? IT.get(code) : null), mapped = false;
       const src = code || str(r.part) || str(r.name);
       if (!item && src) { const mc = MAP.daily(r.process, r.division, src); if (mc) { item = IT.get(mc); mapped = !!item; } }
+      if (!item && code && r.process === 'ASM') item = IT.get(ERP.cpCode(code)) || null;   // 1.18.5: 예전 버전 PC 가 올린 클릭 펜슬 코드 (끝 A) 도 같은 품목으로 센다 (코드 연결이 먼저)
       return { item, src, mapped }; };
     // 1.13.9: 일보가 직접 만든 SG(마니라 세트) — 이 SG 만 박스 포장에서 예전처럼 차감한다 (아래 setPass)
     const madeSG = new Set(); (prodRows || []).forEach(r => { if (!r || !r.date || r.date <= openDate) return; const it = itemOf(r).item; if (it && INV.info(it).stage === 'SG') madeSG.add(it.code); });
@@ -745,9 +746,11 @@
       // 1.13.9 · 1.13.10: 포장 일보에는 박스(완제품) 코드만 적힌다 — 박스 BOM 의 세트(SG · 마니라)는 같은 포장에서 만들어 바로 박스에 들어가므로 세트는 빼지 않고
       //   (세트를 만든 일보가 없어 빼면 마이너스만 쌓인다 · 카톤 코드 줄은 pcs × 박스당 세트로 커진다), 세트 BOM 안의 현장 부품 (조립품) 을 포장 set 만큼 뺀다
       //   (사용자 "포장한 만큼 조립 재고가 줄도록"). 세트가 여러 가지면 박스 BOM 수량 비율로 나눈다. 일보가 직접 만든 세트는 예전처럼 세트를 뺀다
-      const openSG = (k) => { if (!setProc || k.raw) return null; const x = IT.get(k.code); return x && !isMatItem(x) && INV.info(x).stage === 'SG' && !madeSG.has(x.code) ? x : null; };
+      // 1.18.5 (사용자 "바로잡아줘"): 단계가 없는 (BOM 에서 직접 만든) 코드도 BOM 안에 조립 색연필이 있으면 세트로 본다 (527412K200)
+      const isPack = (x) => { const s = INV.info(x).stage; if (s === 'SG') return true; if (s !== 'ETC' || str(x.erp_code)) return false; return (bomIndex().lines.get(x.code) || []).some(l => { const c = IT.get(str(l.child)); return !!c && /^WIP(55)?$/.test(INV.info(c).stage); }); };
+      const openSG = (k) => { if (!setProc || k.raw) return null; const x = IT.get(k.code); return x && !isMatItem(x) && isPack(x) && !madeSG.has(x.code) ? x : null; };
       const sgPer = bm.kids.reduce((a, k) => a + (openSG(k) ? k.per : 0), 0);
-      const passSG = (sg, q) => {
+      const passSG = (sg, q, path) => {
         if (diag.openFloor && r.date <= diag.openFloor) return;   // 현장 실사일까지의 포장 — 세트 안 조립품은 실사 수량에 이미 빠져 있다
         bump(diag.setPass, sg.code, q);
         const b2 = bomOf(sg, 'PCK', diag);
@@ -758,7 +761,9 @@
           if (k2.raw) { const rk = rawItem(k2.raw); bump(diag.matSkip, rk ? rk.code : k2.raw, q2); return; }
           const kid = IT.get(k2.code); if (!kid) { bump(diag.missingPart, k2.code, q2); return; }
           if (isMatItem(kid)) { bump(diag.matSkip, kid.code, q2); return; }   // 마니라 · 카드 등 원부자재는 빼지 않는다 (11차)
-          if (INV.info(kid).stage === 'SG' || !after(r.date, kid)) return;   // 세트 안의 세트는 펼치지 않음
+          if (isPack(kid)) { const pa = (path || []).concat(sg.code); if (!madeSG.has(kid.code) && !pa.includes(kid.code) && (bomIndex().lines.get(kid.code) || []).length) passSG(kid, q2, pa); return; }   // 1.18.5: 세트 안의 세트도 그 안의 조립품까지 뺀다 (04-5225-0-005)
+          if (path && !/^WIP(55)?$/.test(INV.info(kid).stage)) return;   // 안쪽 세트에서는 조립 색연필만 (리필 통 · 심은 예전처럼 그대로)
+          if (!after(r.date, kid)) return;
           out.push(Object.assign({ kind: 'USE', from_scope: 'FAC', code: kid.code, name: kid.name, qty: r4(q2), unit: INV.unitShow(kid.unit), parent: item.code, via: sg.code }, base)); diag.use++;
         }); };
       bm.kids.forEach(k => {

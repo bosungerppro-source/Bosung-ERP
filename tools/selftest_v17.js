@@ -359,6 +359,14 @@ const FLOOR = '2026-08-31', EC = '2026-06-30';
     eq('현장 재고: A-M1 120 − 102 = 18 · A-M2 0 (3장에서 0 으로 맞춤) − 102 = −102 · A-D1 40 − 12 = 28 · K-S2 0', r.bal, [18, -102, 28, 0]);
     eq('박스 수를 모르는 박스 (CT당 set · 일보 CT 없음) 는 입고하지 않고 "CT · SET 환산 정보 없음" 그대로', [r.prod, r.nc], [[], [true, true]]);
     eq('진단 setPass: K-S2 60 + 30 + 12 = 102 set · K-S3 12 set', r.pass, [['K-S2', { n: 3, qty: 102 }], ['K-S3', { n: 1, qty: 12 }]]);
+    // 1.18.5 (사용자 "바로잡아줘"): 단계 없는 세트 코드 · 세트 안의 세트 (안쪽은 조립품만) · 예전 PC 가 올린 끝 A 코드
+    const n5 = await ev(async () => { const DB = ERP.db, cl = (x) => JSON.parse(JSON.stringify(x)), I0 = cl(DB.rows('items')), B0 = cl(DB.rows('bom_lines')), L0 = cl(DB.rows('prod_log')); const b = (parent, child, qty) => ({ parent, child, qty, src: 'test' }), k = (code) => ({ date: '2026-10-23', process: 'PCK', code, ok_qty: 10, ok_ea: 650, unit: 'set' });
+      DB.replace('items', I0.concat([{ code: 'N-B1', name: 'N1', stage: 'FG', unit: 'CT' }, { code: 'NS1', src: 'local' }, { code: 'NCT', src: 'local' }, { code: 'N-B2', name: 'N2', stage: 'FG', unit: 'CT' }, { code: 'NS2', stage: 'SG', unit: 'SET' }, { code: 'NS3', stage: 'SG', unit: 'SET' }, { code: 'NCOT', stage: 'WIP02', unit: 'PCS' }, { code: 'NB3', stage: 'FG', unit: 'CT' }, { code: 'NS4', stage: 'SG', unit: 'SET' }, { code: 'NS5', stage: 'SG', unit: 'SET' }, { code: 'CPCL991', stage: 'WIP', unit: 'PCS' }]));
+      DB.replace('bom_lines', B0.concat([b('N-B1', 'NS1', 24), b('N-B1', 'NCT', 1), b('NS1', 'A-M1', 1), b('NS1', 'A-M2', 2), b('N-B2', 'NS2', 12), b('NS2', 'NS3', 1), b('NS3', 'A-D1', 3), b('NS3', 'NCOT', 1), b('NS3', 'NS2', 1), b('NB3', 'NS4', 1), b('NS4', 'NS5', 1)]));
+      DB.replace('prod_log', [k('N-B1'), k('N-B2'), { date: '2026-10-23', process: 'ASM', code: 'CPCL991A', ok_qty: 7, ok_ea: 7 }]); const pp = ERP.inv.prodPost(); const o = pp.rows.map(t => [t.kind, t.code, t.parent || '', t.qty]);
+      DB.replace('prod_log', [k('NB3'), Object.assign(k('NS5'), { ok_ct: 0 })]); const made = ERP.inv.prodPost().rows.filter(t => t.kind === 'USE' && t.code === 'NS5').length;
+      DB.replace('items', I0); DB.replace('bom_lines', B0); DB.replace('prod_log', L0); await DB.flush(); return [o, pp.diag.notItem.size, made]; });
+    eq('1.18.5: 단계 없는 세트 10 set = A-M1 10 · A-M2 20 · 세트 안의 세트 = A-D1 30 (리필 통은 그대로 · 서로 물린 BOM 도 멈춤) · 끝 A 코드 = 같은 품목', n5, [[['USE', 'A-M1', 'N-B1', 10], ['USE', 'A-M2', 'N-B1', 20], ['USE', 'A-D1', 'N-B2', 30], ['PROD', 'CPCL991', '', 7]], 0, 0]);
     await ev(() => ERP.goStock('post'));
     await A.waitForFunction(() => /생산일보 → 재고 자동 반영/.test(document.querySelector('main').innerText), null, { timeout: 15000 }).catch(() => {});
     const card = await ev(() => { const d = Array.from(document.querySelectorAll('main details')).find(x => /세트\(SG\)/.test(x.querySelector('summary').textContent)); if (!d) return null;
