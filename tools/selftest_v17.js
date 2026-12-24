@@ -611,16 +611,26 @@ const FLOOR = '2026-08-31', EC = '2026-06-30';
     const rawTab = () => ev(() => { const t = document.querySelector('main table.tbl'); return { tab: (document.querySelector('main .tabs .on') || {}).textContent || '', title: (document.querySelector('main section.card h2') || {}).textContent || '',
       head: t ? Array.from(t.querySelectorAll('thead th')).map(th => th.innerText.replace(/\s+/g, ' ').trim()).slice(0, 4) : null, rows: t ? Array.from(t.querySelectorAll('tbody tr')).map(tr => [tr.children[0].innerText.trim(), tr.children[1].innerText.trim()]) : null }; });
     eq('원재료 사용량 탭 (처음 = 일별, 기준 달 10월): 세로 PS · PP · HDPE · LDPE · 합계, 둘째 칸 = 달 합계 (kg)', await rawTab(),
-      { tab: '원재료 사용량', title: '원재료 사용량 (사출, kg) · 2026-10', head: ['원료', '월 합계', '1 목', '2 금'], rows: [['PS', '140.5'], ['PP', '335.1'], ['HDPE', '14.7'], ['LDPE', '3'], ['합계', '493.3']] });
+      { tab: '원재료 사용량', title: '원재료 사용량 (kg) · 2026-10', head: ['원료', '월 합계', '1 목', '2 금'], rows: [['PS', '140.5'], ['PP', '335.1'], ['HDPE', '14.7'], ['LDPE', '–'], ['합계', '490.3']] });
     await A.click('main [data-raw-view="month"]'); await settle();
-    eq('월별 (2026): 6월 이력 GPPS 100 kg = PS', (await rawTab()).rows, [['PS', '240.5'], ['PP', '335.1'], ['HDPE', '14.7'], ['LDPE', '3'], ['합계', '593.3']]);
+    eq('월별 (2026): 6월 이력 GPPS 100 kg = PS', (await rawTab()).rows, [['PS', '240.5'], ['PP', '335.1'], ['HDPE', '14.7'], ['LDPE', '–'], ['합계', '590.3']]);
     await A.click('main [data-raw-view="year"]'); await settle();
     eq('년별: 연도 칸', [(await rawTab()).head.slice(0, 3), (await rawTab()).rows[0]], [['원료', '합계', '2026'], ['PS', '240.5']]);
     // 종합 현황 위젯 (원재료 사용량) — 생산 관리 탭과 같은 숫자
     await ev(() => { ERP.db.setSetting('dash', [{ k: 'v17-raw', id: 'raw_use', w: 4 }]); ERP.state.dashEdit = false; ERP.state.dashDate = '2026-10-27'; ERP.goto('dashboard'); ERP.render(); }); await settle();
     eq('종합 현황 위젯 "원재료 사용량": 일별 (기준 달) 같은 숫자', await ev(() => { const el = document.querySelector('.wgrid .w[data-id=raw_use]'); return el ? Array.from(el.querySelectorAll('tbody tr')).map(tr => [tr.children[0].innerText.trim(), tr.children[1].innerText.trim()]) : null; }),
-      [['PS', '140.5'], ['PP', '335.1'], ['HDPE', '14.7'], ['LDPE', '3'], ['합계', '493.3']]);
+      [['PS', '140.5'], ['PP', '335.1'], ['HDPE', '14.7'], ['LDPE', '–'], ['합계', '490.3']]);
     ok('위젯 추가 목록에 있음 (생산 칸)', await ev(() => !!(ERP.widgets && ERP.widgets.raw_use && ERP.widgets.raw_use.cat === 'prod')));
+    // 1.18.3 (사용자 "심생산으로만 적어줘"): LDPE = 심 생산수량 × BOM, BOM 없는 코드는 빼고 알림, LDPE 를 안 쓰는 심은 알리지 않음
+    const ld = await ev(async () => { const DB = ERP.db, cl = (x) => JSON.parse(JSON.stringify(x)), I0 = cl(DB.rows('items')), B0 = cl(DB.rows('bom_lines')), L0 = cl(DB.rows('prod_log')); const l = (date, code, q) => ({ date, process: 'REF', code, ok_qty: q, ok_ea: q });
+      DB.replace('items', I0.concat([{ code: 'Q-103', name: 'LDPE', unit: 'kg', stage: 'RM' }, { code: 'Q-003', name: 'PARAFFIN WAX', unit: 'kg', stage: 'RM' }]));
+      DB.replace('bom_lines', B0.concat([['Q-RF', 'Q-103', 0.0005], ['Q-RF', 'Q-003', 0.001], ['Q-WX', 'Q-003', 0.001], ['Q-TOP', 'Q-RF', 2], ['Q-WX', 'Q-103', 0]].map(([parent, child, qty]) => ({ parent, child, qty }))));
+      DB.replace('prod_log', L0.concat([l('2026-11-02', 'Q-RF', 10000), l('2026-11-03', 'Q-RF', 20000), l('2026-11-03', 'Q-TOP', 1000), l('2026-11-03', 'Q-WX', 5000), l('2026-11-03', 'Q-RF0', 7000), l('2026-10-03', 'Q-RF1', 9000)]));
+      const r = (x) => Math.round(x * 1000) / 1000, t = ERP.calc.rawTable('day', '2026-11'), m = ERP.calc.rawTable('month', '2026'); const el = ERP.rawMissEl(t).innerText;
+      DB.replace('bom_lines', DB.rows('bom_lines').concat([{ parent: 'Q-RF0', child: 'Q-103', qty: 0.001 }])); const t2 = ERP.calc.rawTable('day', '2026-11');
+      const out = { cell: [r(t.cell.LDPE['2026-11-02']), r(t.cell.LDPE['2026-11-03'])], tot: r(t.tot.LDPE), miss: t.miss, missY: m.miss.map(x => x.code), el: /1개 코드 · 7,000 pcs — Q-RF0$/.test(el), after: [r(t2.tot.LDPE), t2.miss.length, ERP.rawMissEl(t2)] };
+      DB.replace('items', I0); DB.replace('bom_lines', B0); DB.replace('prod_log', L0); await DB.flush(); return out; });
+    eq('1.18.3: LDPE = 심 생산수량 × BOM (날짜별) · BOM 없는 심은 빼고 알림 · BOM 을 넣으면 들어감', ld, { cell: [5, 11], tot: 16, miss: [{ code: 'Q-RF0', q: 7000 }], missY: ['Q-RF1', 'Q-RF0'], el: true, after: [23, 0, null] });
     await ev(() => { ERP.setLang('vi'); ERP.state.prodTab = 'raw'; ERP.goto('production'); ERP.render(); }); await settle();
     ok('베트남어: 원재료 사용량 탭 · 표에 한글 없음', await ev(() => !/[가-힣]/.test(document.querySelector('main .card').innerText) && /NL|Nguyên liệu/.test(document.querySelector('main .card').innerText)));
     await ev(async (k) => { ERP.setLang('ko'); const DB = ERP.db; DB.replace('items', k.items); DB.replace('prod_log', k.prod_log); DB.setSetting('dash', k.dash); await DB.flush(); ERP.state.injJobs = null; ERP.state.dashDate = null; ERP.state.prodTab = null; ERP.render(); }, keep); await settle();

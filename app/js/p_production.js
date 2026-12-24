@@ -312,6 +312,9 @@
       h('tbody', C.RAW_KEYS.map(k => h('tr', h('td', h('b', k)), h('td', { class: 'num' }, h('b', v1(t.tot[k]))), t.cols.map(c => h('td', { class: 'num' }, v1(t.cell[k][c]))))),
         h('tr', { class: 'tot' }, h('td', L('합계', 'Tổng')), h('td', { class: 'num' }, v1(t.grand)), t.cols.map(c => h('td', { class: 'num' }, v1(t.colTot[c])))))));
   };
+  /** 1.18.3: BOM 이 없어 LDPE 에 못 들어간 심 — 코드 수 · 수량 (전체 코드는 마우스를 올리면) */
+  ERP.rawMissEl = (t) => (t.miss.length ? h('p', { class: 'help raw-miss', style: { margin: '8px 0 0' }, title: t.miss.map(x => x.code + ' ' + F.n(x.q)).join('\n') },
+    L('LDPE 에서 빠진 심: 같은 코드의 BOM 이 없는 ', 'Ruột chưa tính LDPE (không có BOM cùng mã): ') + F.n(t.miss.length) + L('개 코드 · ', ' mã · ') + F.n(t.miss.reduce((a, x) => a + x.q, 0)) + ' pcs — ' + t.miss.slice(0, 5).map(x => x.code).join(', ') + (t.miss.length > 5 ? ' …' : '')) : null);
   ERP.rawViews = () => [['day', L('일별', 'Theo ngày')], ['month', L('월별', 'Theo tháng')], ['year', L('년별', 'Theo năm')]];
   function rawTab(host) {
     const ds = Object.keys(C.rawUse()).sort(); const last = ds[ds.length - 1] || C.latestProdDate();
@@ -323,13 +326,13 @@
       st.view === 'day' ? h('input', { class: 'inp', type: 'month', value: st.month, onchange: (e) => { if (e.target.value) { st.month = e.target.value; ERP.render(); } } }) : h('b', { style: { padding: '0 6px' } }, st.year),
       h('button', { class: 'btn', onclick: () => move(1) }, '›')],
       h('div', { class: 'seg' }, ERP.rawViews().map(o => h('button', { type: 'button', class: 'btn sm' + (st.view === o[0] ? ' primary' : ''), 'data-raw-view': o[0], onclick: () => { st.view = o[0]; ERP.render(); } }, o[1]))));
-    const title = L('원재료 사용량 (사출, kg) · ', 'NL sử dụng (ép, kg) · ') + (st.view === 'year' ? L('연도별', 'theo năm') : ref);
+    const title = L('원재료 사용량 (kg) · ', 'NL sử dụng (kg) · ') + (st.view === 'year' ? L('연도별', 'theo năm') : ref);
     const colName = (c) => (st.view === 'month' ? +c.slice(5, 7) + L('월', '') : c);
     host.append(bar, h('section', { class: 'card' }, h('div', { class: 'card-head' }, h('h2', title),
       h('button', { class: 'btn sm', onclick: () => ERP.xl.exportAoa('raw_use_' + (st.view === 'year' ? 'years' : ref), [L('원료', 'NL'), L('합계', 'Tổng')].concat(t.cols.map(colName)), C.RAW_KEYS.map(k => [k, t.tot[k]].concat(t.cols.map(c => t.cell[k][c] || 0))).concat([[L('합계', 'Tổng'), t.grand].concat(t.cols.map(c => t.colTot[c] || 0))])) }, L('엑셀', 'Excel'))),
-      t.grand ? ERP.rawTableEl(t, st.view, ref) : h('div', { class: 'empty' }, L('이 기간에 사출 원료 사용량이 없습니다.', 'Không có NL sử dụng (ép) trong kỳ này.')),
-      h('p', { class: 'help', style: { margin: '8px 0 0' } }, L('사출 생산일보의 중량(kg) — 부품별 원료 (spoon PS · nose cone · case · barrel PP · holder HDPE · core LDPE), 예전 이력은 그 줄의 원료 (GPPS 는 PS). 원부자재 재고에서는 빼지 않습니다.',
-        'Khối lượng (kg) của báo cáo ép — NL theo chi tiết (spoon PS · nose cone · case · barrel PP · holder HDPE · core LDPE), lịch sử cũ theo NL của dòng (GPPS = PS). Không trừ tồn NVL.'))));
+      t.grand ? ERP.rawTableEl(t, st.view, ref) : h('div', { class: 'empty' }, L('이 기간에 원료 사용량이 없습니다.', 'Không có NL sử dụng trong kỳ này.')), ERP.rawMissEl(t),
+      h('p', { class: 'help', style: { margin: '8px 0 0' } }, L('PS · PP · HDPE = 사출 생산일보의 중량(kg) — 부품별 원료 (spoon PS · nose cone · case · barrel PP · holder HDPE), 예전 이력은 그 줄의 원료 (GPPS 는 PS). LDPE = 심 생산수량 × BOM 의 LDPE. 원부자재 재고에서는 빼지 않습니다.',
+        'PS · PP · HDPE = khối lượng (kg) của báo cáo ép — NL theo chi tiết (spoon PS · nose cone · case · barrel PP · holder HDPE), lịch sử cũ theo NL của dòng (GPPS = PS). LDPE = SL ruột × LDPE trong BOM. Không trừ tồn NVL.'))));
   }
 
   ERP.pages.production = { ko: '생산 관리', vi: 'Quản lý sản xuất', render(root) {

@@ -217,19 +217,31 @@
   //   예전 이력은 그 줄의 원료 (GPPS · HIPS 는 PS). 원부자재 재고와는 상관없음 (11차: 생산 반영으로 원부자재를 빼지 않음)
   C.RAW_KEYS = ['PS', 'PP', 'HDPE', 'LDPE'];
   C.rawKey = (m) => { const k = String(m || '').toUpperCase().replace(/[^A-Z]/g, ''); return /^(PS|GPPS|HIPS)$/.test(k) ? 'PS' : (C.RAW_KEYS.includes(k) ? k : ''); };
-  /** 날짜별 원료 kg { 'YYYY-MM-DD': { PS, PP, HDPE, LDPE } } */
-  C.rawUse = function () {
-    return DB.memo('rawUse', ['prod_log'], () => { const by = {}; DB.rows('prod_log').forEach(r => { if (r.process !== 'INJ') return; const k = C.rawKey(r.raw_material), kg = num(r.raw_kg), d = String(r.date || '').slice(0, 10);
-      if (!k || !(kg > 0) || !ISO.test(d)) return; (by[d] = by[d] || {})[k] = (by[d][k] || 0) + kg; }); return by; });
+  /** 1.18.3 (사용자 2026-12-24 "심생산으로만 적어줘"): 심 1개에 들어가는 LDPE kg — BOM (bom_lines) 을 원료까지 푼 값. BOM 이 없는 코드는 null (비슷한 코드로 짐작하지 않음), LDPE 를 안 쓰는 심은 0 */
+  C.ldpePer = function (code) {
+    const m = DB.memo('ldpePer', ['bom_lines', 'items'], () => { const kids = new Map(); DB.rows('bom_lines').forEach(l => { const p = String(l.parent || '').trim(); if (!p) return; let a = kids.get(p); if (!a) kids.set(p, a = []); a.push(l); });
+      const isLd = new Set(DB.rows('items').filter(i => C.rawKey(i.name) === 'LDPE' || C.rawKey(i.sub) === 'LDPE').map(i => String(i.code).trim())); return { kids, isLd, done: new Map() }; });
+    const per = (c, d) => { if (m.isLd.has(c)) return 1; const ks = m.kids.get(c); return !ks || d > 8 ? 0 : ks.reduce((a, k) => a + (k.qty === undefined || k.qty === null || k.qty === '' ? 1 : num(k.qty)) * (1 + num(k.loss) / 100) * per(String(k.child || '').trim(), d + 1), 0); };
+    const c = String(code || '').trim(); if (!m.done.has(c)) m.done.set(c, m.kids.has(c) ? per(c, 0) : null); return m.done.get(c);
   };
+  /** { by: 날짜별 원료 kg { 'YYYY-MM-DD': { PS, PP, HDPE, LDPE } }, miss: BOM 이 없어 LDPE 를 계산하지 못한 심 [{ d, code, q }] } — PS · PP · HDPE = 사출 일보, LDPE = 심 (리필) 생산수량 × BOM */
+  C.rawAll = function () {
+    return DB.memo('rawUse', ['prod_log', 'bom_lines', 'items'], () => { const by = {}, miss = []; const put = (d, k, kg) => { (by[d] = by[d] || {})[k] = (by[d][k] || 0) + kg; };
+      DB.rows('prod_log').forEach(r => { const d = String(r.date || '').slice(0, 10); if (!ISO.test(d)) return;
+        if (r.process === 'REF') { const q = num(r.ok_ea) || num(r.ok_qty); if (!(q > 0)) return; const p = C.ldpePer(r.code); if (p === null) miss.push({ d, code: String(r.code || r.name || '?').trim(), q }); else if (p > 0) put(d, 'LDPE', q * p); return; }
+        if (r.process !== 'INJ') return; const k = C.rawKey(r.raw_material), kg = num(r.raw_kg); if (k && k !== 'LDPE' && kg > 0) put(d, k, kg); });   // LDPE 는 심 생산으로만
+      return { by, miss }; });
+  };
+  C.rawUse = () => C.rawAll().by;
   /** 원료 × 기간 표 — view 'day' (ref 'YYYY-MM' 의 1일 ~ 마지막 입력일) · 'month' (ref 'YYYY' 의 1 ~ 12월) · 'year' (자료가 있는 연도). 생산 관리 탭 · 종합 현황 위젯이 같이 쓴다 */
   C.rawTable = function (view, ref) {
-    const by = C.rawUse(); const dates = Object.keys(by).sort(); const cols = []; let colOf;
+    const { by, miss } = C.rawAll(); const dates = Object.keys(by).sort(); const cols = []; let colOf;
     if (view === 'year') { dates.forEach(d => { if (!cols.includes(d.slice(0, 4))) cols.push(d.slice(0, 4)); }); colOf = (d) => d.slice(0, 4); }
     else if (view === 'month') { for (let i = 1; i <= 12; i++) cols.push(ref + '-' + String(i).padStart(2, '0')); colOf = (d) => (d.slice(0, 4) === String(ref) ? d.slice(0, 7) : null); }
     else { const ds = dates.filter(d => d.slice(0, 7) === ref); const last = ds[ds.length - 1]; if (last) { let d = ref + '-01'; while (d <= last) { cols.push(d); d = F.addDays(d, 1); } } colOf = (d) => (d.slice(0, 7) === ref ? d : null); }
     const cell = {}, tot = {}, colTot = {}; let grand = 0; C.RAW_KEYS.forEach(k => { cell[k] = {}; tot[k] = 0; });
     dates.forEach(d => { const c = colOf(d); if (!c) return; C.RAW_KEYS.forEach(k => { const v = by[d][k] || 0; if (!v) return; cell[k][c] = (cell[k][c] || 0) + v; tot[k] += v; colTot[c] = (colTot[c] || 0) + v; grand += v; }); });
-    return { cols, cell, tot, colTot, grand, last: dates[dates.length - 1] || null };
+    const inRef = (d) => (view === 'year' ? true : d.slice(0, view === 'month' ? 4 : 7) === String(ref)); const mm = new Map(); miss.forEach(x => { if (inRef(x.d)) mm.set(x.code, (mm.get(x.code) || 0) + x.q); });
+    return { cols, cell, tot, colTot, grand, last: dates[dates.length - 1] || null, miss: Array.from(mm, ([code, q]) => ({ code, q })).sort((a, b) => b.q - a.q) };
   };
 })();
