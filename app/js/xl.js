@@ -966,7 +966,11 @@
     });
     // 23차 (1.17.1): 창고 자재 파일 (KHO NVL) 은 입출고장 시트 (Nhập - xuất) 만 읽는다 — Oder Korea · 전표 · 거래처 시트는 읽지 않음 (사용자 2026-12-22)
     // 자료 줄이 없거나 읽지 못한 입출고장이어도 다른 시트로 재고가 바뀌지 않게 뺀다
-    if (whSheets.size) { const left = wb.SheetNames.filter(n => !whSheets.has(n)); jobs = jobs.filter(j => whSheets.has(j.sheet)); jobs.forEach(j => { if (j.S) j.S.leftSheets = left; }); }
+    // 1.18.6 (사용자 "재고파일이 KHO NVL 으로 시작하는 이름의 파일이다"): 이름이 다르면 입출고장 모양이어도 재고에 넣지 않는다 · KHO NVL 파일은 입출고장 말고는 아무것도 넣지 않는다
+    const fileNm = String((ctxOpt && ctxOpt.file) || '').normalize('NFC').replace(/^.*[\\/]/, '').trim(), khoNvl = /^KHO[\s_-]*NVL/i.test(fileNm);
+    if (khoNvl && !whSheets.size) jobs.forEach(j => { Object.assign(j, { table: null, rows: [], unknown: true, include: false }); });
+    if (whSheets.size && fileNm && !khoNvl) { jobs = [{ sheet: Array.from(whSheets)[0], id: 'wh_ledger', table: null, rows: [], unknown: true, include: false, label: L('재고관리파일은 이름이 "KHO NVL" 로 시작해야 읽습니다 — 파일 이름을 확인해 주세요', 'File tồn kho NVL phải có tên bắt đầu bằng "KHO NVL" — hãy kiểm tra tên file') }]; }
+    else if (whSheets.size) { const left = wb.SheetNames.filter(n => !whSheets.has(n)); jobs = jobs.filter(j => whSheets.has(j.sheet)); jobs.forEach(j => { if (j.S) j.S.leftSheets = left; }); }
     jobs.forEach(j => { j.book = book; }); jobs = finishAsm(jobs);
     // 22차: 반장 일보 파일에 함께 든 기준표 시트 (예: 리필 파일의 Sheet2) 는 일보를 올릴 때마다 바뀌지 않게 기본으로 넣지 않는다
     if (jobs.some(j => /^foreman-/.test(j.id))) jobs.forEach(j => { if (!/^foreman-/.test(j.id) && j.table && j.include) { j.include = false; j.label = (j.label || '') + L(' · 일보에 딸린 기준표 (넣지 않음)', ' · bảng tham chiếu kèm báo cáo (không nhập)'); } });

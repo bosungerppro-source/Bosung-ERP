@@ -78,7 +78,7 @@ function ecountBook(rows) {
     ['R-999', 'RM-WAX-WX-R-999', 'R-999', 'TEST WAX', 'kg', 50],
     ['SM-ONLY', 'SM-LB-MINI-SM-ONLY', 'R-411VN', 'NHÃN DÁN TEST', 'PCS', 7],
     ['FGT-001', 'FG-PEN-CRA-FGT-001', '', 'TEST FG [FG]', 'PCS', 99]];
-  const fw = path.join(xdir, 'kho_nhap_xuat.xlsx'), fe = path.join(xdir, 'ecount_ton_kho.xlsx');
+  const fw = path.join(xdir, 'KHO NVL nhap_xuat.xlsx'), fe = path.join(xdir, 'ecount_ton_kho.xlsx');
   XLSX.writeFile(ledgerBook(WH), fw); XLSX.writeFile(ecountBook(EC), fe);
 
   // ------------------------------------------------------------------------------------------
@@ -110,7 +110,7 @@ function ecountBook(rows) {
     const by = Object.fromEntries(j.map(x => [x.kind, x]));
     eq('작업 6개', Object.keys(by).sort(), ['ecount_items_stock', 'ecount_stock', 'wh_ledger_items', 'wh_ledger_open', 'wh_ledger_partners', 'wh_ledger_tx']);
     eq('ECOUNT 재고현황 = 보완 · 창고 범위 (같이 올렸으므로)', [by.ecount_stock.mode, by.ecount_stock.scope], ['fill', 'WH']);
-    ok('창고 품목 미리보기: 같은 코드 2 (R-100 · 68-7408-0-813) · 제품번호 카톤 1 · 새 품목 4 · 반제품 → 창고 재고 1 (MH) · 완제품 코드 뺌 1 (FGT-001) · 따로 둔 코드 1', by.wh_ledger_items.p.includes('같은 코드로 맞춤=2') && by.wh_ledger_items.p.includes('세관 코드 + 제품번호로 맞춤 (카톤 · 케이스)=1') && by.wh_ledger_items.p.some(x => /^새 품목/.test(x) && /=4$/.test(x)) && by.wh_ledger_items.p.includes('반제품 코드 → 그 품목의 창고 재고로 (외주에서 받아 창고에 있는 것)=1') && by.wh_ledger_items.p.includes('완제품 코드라 뺌 (창고 줄은 포장 카톤)=1') && by.wh_ledger_items.p.includes('같은 물건일 수 있어 따로 둔 코드 (확인 필요)=1') && !by.wh_ledger_items.p.some(x => /건너뜀/.test(x)), by.wh_ledger_items.p);
+    ok('창고 품목 미리보기: 같은 코드 2 (R-100 · 68-7408-0-813) · 제품번호 카톤 1 · 새 품목 4 · 반제품 뺌 1 (MH, 1.18.6) · 완제품 코드 뺌 1 (FGT-001) · 따로 둔 코드 1', by.wh_ledger_items.p.includes('같은 코드로 맞춤=2') && by.wh_ledger_items.p.includes('세관 코드 + 제품번호로 맞춤 (카톤 · 케이스)=1') && by.wh_ledger_items.p.some(x => /^새 품목/.test(x) && /=4$/.test(x)) && by.wh_ledger_items.p.includes('반제품 코드라 뺌 (원부자재만 넣음)=1') && by.wh_ledger_items.p.includes('완제품 코드라 뺌 (창고 줄은 포장 카톤)=1') && by.wh_ledger_items.p.includes('같은 물건일 수 있어 따로 둔 코드 (확인 필요)=1') && !by.wh_ledger_items.p.some(x => /건너뜀/.test(x)), by.wh_ledger_items.p);
     ok('기초재고 미리보기: 마이너스 → 0 한 품목', by.wh_ledger_open.p.some(x => /마이너스 → 0/.test(x) && /=1$/.test(x)), by.wh_ledger_open.p);
   });
 
@@ -145,12 +145,12 @@ function ecountBook(rows) {
     eq('창고 범위 기준일 = 2026-01-04 (현장 실사 기준일은 그대로)', r.od, { FLOOR: '2026-10-20', WH: '2026-01-04' });
     eq('ECOUNT 에만 있는 품목은 보완 (R-999 50 kg · SM-ONLY 7)', [r.bal.r999, r.bal.smonly, r.open.r999 && r.open.r999[1]], [50, 7, 'fill']);
     eq('ECOUNT 마이너스(완제품 −217) → 0', [r.open.fg && r.open.fg[0], r.bal.fg], [0, 0]);
-    eq('반제품 MH: 창고 입출고장 기초재고 (500 − 500 + 0 = 0) · ECOUNT 수량(1000)은 넣지 않음 · 재고 = 창고 기말 500', [r.open.mh, r.bal.mh], [[0, 'wh', '2026-01-04'], 500]);
+    ok('반제품 MH: 재고관리파일의 500 을 넣지 않음 (1.18.6)', (!r.open.mh || r.open.mh[1] !== 'wh') && r.bal.mh === 0, [r.open.mh, r.bal.mh]);
     eq('완제품 FGT-001: 창고 줄(포장 카톤)은 넣지 않고 ECOUNT 완제품 수량(99)으로 보완', [r.open.fgt, r.bal.fgt], [[99, 'fill', '2026-01-04'], 99]);
   });
 
   // ------------------------------------------------------------------------------------------
-  await sec('4-2. 공정 중 품목의 창고 재고 (1.10.1: 외주에서 받아 창고에 있는 반제품)', async () => {
+  await sec('4-2. 공정 중 품목은 재고관리파일의 영향을 받지 않음 (1.18.6)', async () => {
     const r = await ev(async () => {
       const I = ERP.inv, C = ERP.calc;
       const s0 = C.stock().get('MH'); const od = I.openDateFor(I.item('MH')), od2 = I.openDateFor(I.item('RM102'));
@@ -161,11 +161,11 @@ function ecountBook(rows) {
       return { s0: [s0.by.WH, s0.by.FAC, s0.bal, I.groupOf(s0)], od, od2, s1: [s1.by.WH, s1.by.FAC, s1.bal], r1: [r1.by.WH, r1.by.FAC],
         led: I.ledger('MH').rows.map(x => [x.date, x.kind, x.wh, x.fac, x.before === true]) };
     });
-    eq('MH: 창고 500 · 공장 0 · 현장 재고 메뉴 품목', r.s0, [500, 0, 500, 'floor']);
-    eq('기준일: MH 창고 = 창고 입출고장 기준일 · 공장 = 현장 실사일 / RM102 = 현장 실사일', [r.od, r.od2], [{ WH: '2026-01-04', FAC: '2026-10-20' }, { WH: '2026-10-20', FAC: '2026-10-20' }]);
-    eq('현장으로 분출 (이동 100) → 창고 400 · 공장 100', r.s1, [400, 100, 500]);
+    eq('MH: 창고 0 · 공장 0 · 현장 재고 메뉴 품목', r.s0, [0, 0, 0, 'floor']);
+    eq('기준일: MH · RM102 모두 현장 실사일', [r.od, r.od2], [{ WH: '2026-10-20', FAC: '2026-10-20' }, { WH: '2026-10-20', FAC: '2026-10-20' }]);
+    eq('사람이 넣은 이동 100 은 그대로 셈', r.s1, [-100, 100, 0]);
     eq('창고 입출고장에 없는 공정 중 품목은 예전 그대로 (현장 실사일 전 입고는 세지 않음)', r.r1, [0, 5]);
-    eq('수불부: 기초(창고 입출고장 기준일) · 입고 500 · 이동', r.led, [['2026-01-04', 'OPEN', 0, 0, false], ['2026-01-10', 'IN', 500, 0, false], ['2026-10-25', 'MOVE', -100, 100, false]]);
+    eq('수불부: 기초 (현장 실사일) · 이동만', r.led, [['2026-10-20', 'OPEN', 0, 0, false], ['2026-10-25', 'MOVE', -100, 100, false]]);
   });
 
   // ------------------------------------------------------------------------------------------
@@ -195,8 +195,8 @@ function ecountBook(rows) {
     eq('외주 가공 출고 + Lot', [r.gc.purpose, r.gc.lot], ['외주 가공 출고', '601442']);
     eq('입고 = 외부 → 창고', [r.in.kind, r.in.to, r.in.purpose, r.in.pc], ['IN', 'WH', '생산용 입고', 'DVT001']);
     eq('색깔 칸 · 팔레트는 비고', [r.paper.color, r.paper.note, r.red.color], ['WHITE', '팔레트 2', 'RED']);
-    eq('반제품 MH 의 입출고는 창고 수불로 · 완제품 FGT-001 줄(포장 카톤)은 넣지 않음', [r.mh, r.fgt], [1, '']);
-    eq('수불 줄 수 (입고 8 · 출고 7 · 조정 1)', r.n, 16);
+    eq('반제품 MH · 완제품 FGT-001 줄(포장 카톤)은 넣지 않음', [r.mh, r.fgt], [0, '']);
+    eq('수불 줄 수 (입고 7 · 출고 7 · 조정 1)', r.n, 15);
   });
 
   // ------------------------------------------------------------------------------------------
@@ -213,11 +213,35 @@ function ecountBook(rows) {
   });
 
   // ------------------------------------------------------------------------------------------
+  await sec('6-1. 재고관리파일은 원부자재만 (1.18.6, 사용자 "반제품 재고, 조립품 차감에는 영향을 주지 않는다 … KHO NVL 으로 시작하는 이름의 파일이다")', async () => {
+    const r = await ev((b) => { const DB = ERP.db, I = ERP.inv, cl = (x) => JSON.parse(JSON.stringify(x)), keep = {}; ['items', 'bom_lines', 'prod_log', 'stock_open', 'stock_tx', 'partners'].forEach(t => { keep[t] = cl(DB.rows(t)); });
+      DB.replace('items', keep.items.filter(i => i.code !== '68-7408-0-013').concat([{ code: 'ZSET', stage: 'SG', unit: 'SET' }, { code: 'ZPEN', stage: 'WIP', unit: 'PCS' }, { code: 'BK48', src: 'local' }].filter(x => x.code !== 'BK48' || !keep.items.some(i => i.code === 'BK48')).map(x => x)).map(i => (i.code === 'BK48' ? { _id: i._id, code: 'BK48', src: 'local' } : i)));
+      DB.replace('bom_lines', keep.bom_lines.concat([{ parent: '68-7408-0-013', child: 'ZSET', qty: 12 }, { parent: 'ZSET', child: 'ZPEN', qty: 12 }]));
+      DB.replace('prod_log', [{ date: '2026-10-26', process: 'PCK', code: '68-7408-0-013', ok_qty: 50, ok_ea: 600, unit: 'set', source: 'history' }]);
+      const use = () => I.prodPost().rows.map(t => [t.kind, t.code, t.parent, t.qty]); const an = (file) => ERP.xl.analyze(XLSX.read(b, { type: 'base64' }), { file });
+      const floor = () => JSON.stringify(I.rows({ hidden: true }).filter(s => I.groupOf(s) === 'floor').map(s => [s.code, s.by.WH, s.by.FAC]).filter(x => x[1] || x[2]).sort());
+      const u0 = use(), f0 = floor(); const names = ['KHO NVL T12.2026.xlsx', 'kho nvl t1.xlsx', 'KHO THÀNH PHẨM T12.26.xlsx', 'copy.xlsx'].map(f => an(f).filter(j => j.table && j.include).length); const msg = an('copy.xlsx')[0].label;
+      const js = an('KHO NVL T12.2026.xlsx'); js.forEach(j => ERP.xl.apply(j)); const c = I.item('68-7408-0-013'), bk = I.item('BK48');
+      const u1 = use(), same = f0 === floor();
+      const asm = (() => { DB.add('items', { code: 'CPCL777', stage: 'WIP', unit: 'PCS' }); DB.add('items', { code: 'CPCL777A', stage: 'SM', unit: 'PCS', src: 'wh' }); DB.add('prod_log', { date: '2026-10-27', process: 'ASM', code: 'CPCL777A', ok_qty: 9, ok_ea: 9 }); return use().filter(x => x[0] === 'PROD').map(x => [x[1], x[3]]); })();
+      const fgOd = (() => { DB.add('items', { code: 'ZFG', stage: 'FG', unit: 'CT' }); DB.replace('stock_open', DB.rows('stock_open').concat([{ date: '2026-10-16', scope: 'WH', code: 'ZFG', qty: 5 }])); DB.add('stock_tx', { date: '2026-05-05', kind: 'IN', to_scope: 'WH', code: 'ZFG', qty: 3, src: 'manual' }); return [ERP.calc.stock().get('ZFG').bal, I.ledger('ZFG').rows.slice(-1)[0].bal]; })();
+      // 예전 버전 PC 가 넣은 반제품 줄이 있어도 세지 않음
+      const m0 = ERP.calc.stock().get('MH').bal; DB.add('stock_open', { date: '2026-01-04', scope: 'WH', code: 'MH', qty: 777, grp: 'wh' }); DB.add('stock_tx', { date: '2026-11-01', kind: 'IN', to_scope: 'WH', code: 'MH', qty: 55, src: 'wh' });
+      const o = { u0, u1, same, asm, fgOd, names, msg, carton: c && [c.stage, c.src, ERP.calc.stock().get(c.code).bal], bk: [bk.stage, bk.unit, bk.name, ERP.calc.stock().get('BK48').bal], led: I.ledger('MH').rows.some(x => x.kind === 'IN') || ERP.calc.stock().get('MH').bal !== m0 };
+      Object.keys(keep).forEach(t => DB.replace(t, keep[t])); return o; }, fs.readFileSync(fw).toString('base64'));
+    eq('포장 차감: 파일을 올리기 전 · 후 모두 ZPEN 50 × 12 = 600 (카톤 품목이 생겨도 같음)', [r.u0, r.u1], [[['USE', 'ZPEN', '68-7408-0-013', 600]], [['USE', 'ZPEN', '68-7408-0-013', 600]]]);
+    ok('현장 재고는 올리기 전과 같음 · 예전에 들어간 반제품 줄도 세지 않음 (수불부도)', r.same && !r.led, r);
+    eq('조립 일보: 파일이 만든 같은 코드 품목이 있어도 반제품으로 입고', r.asm, [['CPCL777', 9]]); eq('완제품 창고 재고 · 수불부는 파일이 바꾼 기준일의 영향을 받지 않음', r.fgOd, [5, 5]);
+    eq('카톤 재고는 원부자재로 들어감', r.carton, ['SM', 'wh', 20]); eq('구분이 빈 품목은 부자재로 채움', r.bk, ['SM', 'PCS', '투명 테이프 48 MM', 60]);
+    eq('이름이 KHO NVL 로 시작하는 파일만 읽음 (작업 수)', r.names, [4, 4, 0, 0]); ok('다른 이름이면 이유를 알림', /KHO NVL/.test(r.msg), r.msg);
+  });
+
+  // ------------------------------------------------------------------------------------------
   await sec('6-2. 창고 자재 파일은 입출고장 시트만 읽음 · 예전 자재구매 재고 맞춤은 지움 (1.17.1)', async () => {
     const korea = [['Category', 'Item Code', 'Item Name', 'Item Name Kr', 'Safety stock', 'Unit', 'Inventory', '입고예정', 'Total'], ['Raw materials', 'R-100', 'Polypropylene', 'PP', 100, 'kg', 777, null, 777]];
     const wb = ledgerBook(WH); XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(korea), 'Oder Korea');
     XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([['Mã ĐV', 'Tên'], ['ZZ1', 'KHONG DOC']]), 'DMDV');
-    const f2 = path.join(xdir, 'kho_3_sheets.xlsx'), f3 = path.join(xdir, 'oder_korea.xlsx'); XLSX.writeFile(wb, f2);
+    const f2 = path.join(xdir, 'KHO NVL 3_sheets.xlsx'), f3 = path.join(xdir, 'oder_korea.xlsx'); XLSX.writeFile(wb, f2);
     const w3 = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(w3, XLSX.utils.aoa_to_sheet(korea), 'Oder Korea'); XLSX.writeFile(w3, f3);
     await ev(async () => { const add = (code, date, qty) => ERP.db.add('stock_tx', { date, kind: 'ADJ', to_scope: 'WH', code, qty, unit: 'kg', src: 'buy', purpose: '자재구매 파일 재고 맞춤' });
       add('R-100', '2026-03-01', 40); add('BK48', '2026-08-01', 5); add('R-999', '2026-03-01', 1); await ERP.db.flush(); });
@@ -227,7 +251,7 @@ function ecountBook(rows) {
       return ev(() => ERP.state.imp.jobs.map(x => [x.sheet, x.id, x.kind, x.include !== false])); };
     const alone = await load(f3);
     ok('Oder Korea 만 있는 파일은 그대로 자재구매로 읽음', alone.some(x => x[1] === 'buy_list'), alone);
-    const fE = path.join(xdir, 'kho_empty.xlsx'), wE = ledgerBook([]); XLSX.utils.book_append_sheet(wE, XLSX.utils.aoa_to_sheet(korea), 'Oder Korea'); XLSX.writeFile(wE, fE);
+    const fE = path.join(xdir, 'KHO NVL empty.xlsx'), wE = ledgerBook([]); XLSX.utils.book_append_sheet(wE, XLSX.utils.aoa_to_sheet(korea), 'Oder Korea'); XLSX.writeFile(wE, fE);
     const em = await load(fE); ok('입출고장에 자료 줄이 없어도 Oder Korea 는 읽지 않음', !em.some(x => x[0] === 'Oder Korea') && !em.some(x => x[3]), em);
     const j = await load(f2);
     eq('입출고장 시트의 작업 4개만', j.map(x => [x[0], x[1], x[3]]), Array(4).fill(['Nhập - xuất', 'wh_ledger', true]));

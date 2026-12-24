@@ -508,6 +508,8 @@
         modes: () => ({ range: L('기간 교체 (같은 자료)', 'Thay theo khoảng ngày (cùng nguồn)') }), label: label + ' → ' + L('입고 · 출고 (수불)', 'nhập · xuất'), apply: applyWhTx, preview: previewWhTx }];
   });
 
+  /** 1.18.6: 구분이 비어 있고 BOM 구성도 없는 품목 (BOM 의 카톤 코드 등) 은 원부자재로 채운다 */
+  const isBlank = (it, parents) => !!it && !it._virtual && INV.info(it).stage === 'ETC' && !str(it.erp_code) && !str(it.etype) && !parents.has(up(it.code));
   /** 창고 품목코드 → ERP 품목 (원부자재). create = 없으면 새 품목을 만든다 */
   function resolveWh(S0, create, extra) {
     // extra = 같이 올린 ECOUNT 품목 (아직 반영 전) — 미리보기에서만 쓴다
@@ -515,6 +517,7 @@
     (extra || []).forEach(r => { if (!r.code || IT.get(r.code)) return; const p = r.erp_code ? INV.parse(r.erp_code, r.code) : { stage: 'ETC' }; ex.set(up(r.code), Object.assign({ _virtual: true }, r, { stage: p.stage })); });
     const get = (c) => IT.get(c) || ex.get(up(c)) || null;
     const mats = DB.rows('items').filter(isMatItem).concat(Array.from(ex.values()).filter(isMatItem));
+    const parents = new Set(DB.rows('bom_lines').map(l => up(l.parent)));
     const byX = new Map(); mats.forEach(r => { const k = up(r.xnk); if (!k) return; let a = byX.get(k); if (!a) byX.set(k, a = []); a.push(r); });
     const map = new Map(), created = [], skipped = []; const counts = { code: 0, xnk: 0, vn: 0, new: 0 };
     const newItem = (o) => { const ko = EC.viToKo(o.name);
@@ -524,7 +527,7 @@
     const pick1 = new Map();
     S0.items.forEach((o, k) => {
       const it = get(o.F);
-      if (isMatItem(it)) { pick1.set(k, { it, how: 'code' }); return; }
+      if (isMatItem(it) || isBlank(it, parents)) { pick1.set(k, { it, how: 'code' }); return; }
       // 창고는 카톤 · 케이스에 제품번호(마지막 마디 0xx)를 쓴다 (예: 04-5225-0-005 → 카톤 04-5225-0-806). 2xx 케이스 · 3xx 슬리브 · 8xx 카톤 같은 코드는 이미 포장재 코드이므로 맞추지 않는다
       if (/^\d{2}-\d{4}-[0-9A-Z]{1,2}-0\d{2}[A-Z]?$/i.test(o.F)) {
         const pre = prefix3(o.F); let pool = (byX.get(up(o.xnk)) || []).filter(c => up(c.code).indexOf(pre + '-') === 0);
@@ -541,26 +544,20 @@
       const keep = keys.find(k => pick1.get(k).how === 'code') || keys[0];
       keys.forEach(k => { if (k === keep) return; const v = pick1.get(k); pairs.push({ code: S0.items.get(k).F, to: v.it.code }); v.it = null; v.how = 'new'; });
     });
-    const floor = [];
     S0.items.forEach((o, k) => {
       const v = pick1.get(k); let it = v.it, how = v.how;
       if (!it) {
-        // 같은 코드가 반제품(현장 재고 품목)이면 원부자재로 만들지 않고 그 품목의 창고 재고로 넣는다
-        // (1.10.1 사용자: 외주에서 받아 창고에 있고 아직 생산현장에 분출 전 → 창고 재고) — 품목 · 단계는 그대로.
-        // 완제품 코드는 넣지 않는다: 창고는 완제품 번호로 포장 카톤을 적는다 (CARTON … · 자재 입고/출고 — 완제품 재고가 아님)
-        if (v.other) {
-          const stg = INV.info(v.other).stage;
-          if (stg === 'FG') { skipped.push({ code: o.F, name: o.name, stage: stg, why: 'fg' }); return; }
-          it = v.other; how = 'floor'; floor.push({ code: o.F, name: o.name, stage: stg });
-        }
+        // 1.18.6 (사용자 2026-12-24 "반제품 재고, 조립품 차감에는 영향을 주지 않는다"): 현장 재고 품목 (반제품 · 완제품) 의 코드는 넣지 않는다
+        // (완제품 번호는 포장 카톤 줄 — 완제품 재고가 아님)
+        if (v.other) { const stg = INV.info(v.other).stage; skipped.push({ code: o.F, name: o.name, stage: stg, why: stg === 'FG' ? 'fg' : 'semi' }); return; }
         else if (!create) { skipped.push({ code: o.F, name: o.name, stage: '', why: 'none' }); return; }
         else { it = newItem(o); created.push(it); how = 'new'; }
       }
       counts[how] = (counts[how] || 0) + 1;
-      map.set(k, { code: it.code, name: it.name, unit: INV.unitN(it.unit) || 'PCS', it, how });
+      map.set(k, { code: it.code, name: it.name, unit: INV.unitN(it.unit) || (isBlank(it, parents) && o.stage === 'RM' ? 'kg' : 'PCS'), it, how });
     });
     // 넣지 않은 코드(완제품 번호의 포장 카톤)는 "같은 물건일 수 있는 쌍" 으로 알리지 않는다
-    return { map, created, skipped, counts, pairs: pairs.filter(p => map.has(up(p.code))), floor };
+    return { map, created, skipped, counts, pairs: pairs.filter(p => map.has(up(p.code))), parents };
   }
   function previewWhItems(job) {
     const r = resolveWh(job.S, true, job.S.extra); const stg = { RM: 0, SM: 0 }; r.created.forEach(x => { stg[x.stage] = (stg[x.stage] || 0) + 1; });
@@ -568,13 +565,13 @@
     const parts = [[L('같은 코드로 맞춤', 'Khớp cùng mã'), r.counts.code || 0, 'info'], [L('세관 코드 + 제품번호로 맞춤 (카톤 · 케이스)', 'Khớp theo Mã XNK + số SP'), r.counts.xnk || 0, 'info'],
       [L('새 품목 (원재료 ', 'Mã mới (NL ') + stg.RM + L(' · 부자재 ', ' · VT ') + stg.SM + ')', r.created.length, r.created.length ? 'info' : 'neutral']];
     if (tr) parts.push([L('베트남어 이름 → 한국어', 'Tên tiếng Việt → tiếng Hàn'), tr, 'neutral']);
-    const fg = r.skipped.filter(x => x.why === 'fg'), none = r.skipped.filter(x => x.why !== 'fg');
-    if (r.floor.length) parts.push([L('반제품 코드 → 그 품목의 창고 재고로 (외주에서 받아 창고에 있는 것)', 'Mã BTP → tồn kho của mã đó (nhận từ gia công, đang ở kho)'), r.floor.length, 'info']);
+    const fg = r.skipped.filter(x => x.why === 'fg'), semi = r.skipped.filter(x => x.why === 'semi'), none = r.skipped.filter(x => x.why === 'none');
+    if (semi.length) parts.push([L('반제품 코드라 뺌 (원부자재만 넣음)', 'Mã BTP — bỏ qua (chỉ nhập NVL)'), semi.length, 'warn']);
     if (fg.length) parts.push([L('완제품 코드라 뺌 (창고 줄은 포장 카톤)', 'Mã TP — bỏ qua (dòng kho là thùng carton)'), fg.length, 'warn']);
     if (none.length) parts.push([L('맞출 품목이 없음 (건너뜀)', 'Không có mã để khớp (bỏ qua)'), none.length, 'warn']);
     if (r.pairs.length) parts.push([L('같은 물건일 수 있어 따로 둔 코드 (확인 필요)', 'Mã có thể trùng — để riêng'), r.pairs.length, 'warn']);
     const list = (a) => a.slice(0, 8).map(x => x.code + (x.stage ? '(' + x.stage + ')' : '')).join(', ') + (a.length > 8 ? ' …' : '');
-    return { parts, detail: [r.floor.length ? L('창고 재고로 넣는 반제품: ', 'BTP vào tồn kho: ') + list(r.floor) : '', fg.length ? L('뺀 완제품 코드: ', 'Mã TP bỏ qua: ') + list(fg) : '',
+    return { parts, detail: [semi.length ? L('뺀 반제품 코드: ', 'Mã BTP bỏ qua: ') + list(semi) : '', fg.length ? L('뺀 완제품 코드: ', 'Mã TP bỏ qua: ') + list(fg) : '',
       none.length ? L('건너뛴 코드: ', 'Mã bỏ qua: ') + list(none) : '',
       r.pairs.length ? L('따로 둔 코드: ', 'Để riêng: ') + r.pairs.slice(0, 6).map(x => x.code + ' ↔ ' + x.to).join(', ') + (r.pairs.length > 6 ? ' …' : '') : ''].filter(Boolean).join(' · ') };
   }
@@ -584,14 +581,15 @@
     // 맞춘 품목: 비어 있는 세관 코드 · 개당 kg 를 채우고, 베트남어 이름은 한국어로 (원래 이름은 name_vn)
     let filled = 0;
     r.map.forEach((v, k) => {
-      if (v.how === 'new' || v.how === 'floor') return; const o = job.S.items.get(k); const it = v.it; const patch = {};   // 반제품 · 완제품 품목 정보는 건드리지 않는다
+      if (v.how === 'new') return; const o = job.S.items.get(k); const it = v.it; const patch = {};
       if (!it.xnk && o.xnk) patch.xnk = o.xnk; if (!it.kg_per_ea && o.kgpe) patch.kg_per_ea = o.kgpe;
       const ko = EC.viToKo(it.name); if (ko) { patch.name = ko; if (!it.name_vn) patch.name_vn = it.name; }
+      if (isBlank(it, r.parents)) Object.assign(patch, { stage: o.stage, etype: o.stage === 'RM' ? '원재료' : '부재료', src: 'wh' }, it.unit ? {} : { unit: o.stage === 'RM' ? 'kg' : 'PCS' }, it.name || !o.name ? {} : { name: EC.viToKo(o.name) || o.name });
       if (Object.keys(patch).length) { DB.update('items', it._id, patch); filled++; }
     });
     // 새 품목 · 이름이 바뀐 품목을 다시 찾을 수 있게 결과를 다시 만든다 (it 참조 · 이름 갱신)
     job.S.res = resolveWh(job.S, false);
-    return { added: r.created.length, updated: filled, removed: 0, skipped: r.skipped.length, floor: r.floor.length };
+    return { added: r.created.length, updated: filled, removed: 0, skipped: r.skipped.length };
   }
   /** 반영 때는 품목 작업이 만든 결과(S0.res), 미리보기에서는 새 품목도 있다고 보고 계산 */
   const resOf = (S0, preview) => S0.res || resolveWh(S0, !!preview, S0.extra);

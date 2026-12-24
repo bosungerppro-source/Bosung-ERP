@@ -374,10 +374,15 @@
     return row;
   };
 
-  const openRows = () => DB.memo('inv.open', ['stock_open'], () => {
+  /** 1.18.6 (사용자 "반제품 재고, 조립품 차감에는 영향을 주지 않는다"): 재고관리파일 (KHO NVL) 의 기초재고 · 입출고 줄은 원부자재 품목에만 센다 */
+  const isFloorCode = (c) => { const m = INV.item(c); return !m || INV.groupOf(Object.assign({ m }, INV.info(m))) !== 'mat'; };
+  INV.whSkip = (r) => (r.grp === 'wh' || r.src === 'wh') && isFloorCode(r.code);
+  /** 현장 재고 품목의 창고 기준일: 재고관리파일이 기준일을 바꿨으면 현장 품목 기초재고의 날짜를 그대로 쓴다 */
+  const floorWH = (op) => (op.max.WHX && op.date.WH === op.max.WHX && op.max.WHF ? op.max.WHF : op.date.WH);
+  const openRows = () => DB.memo('inv.open', ['stock_open', 'items'], () => {
     // 11차: grp 'floor' = 현장 실사(TỒN KHO) 로 올린 공정 중 재고 — ECOUNT 기초재고(창고 · 공장)와 따로 모은다
     // 1.10.1: whl = 창고 입출고장 기초재고(grp 'wh') — 현장 실사가 있어도 공정 중 품목의 창고 재고는 이것으로 (외주에서 받아 창고에 있는 반제품)
-    const by = { WH: new Map(), FAC: new Map() }, floor = new Map(), whl = new Map(), date = { WH: null, FAC: null, FLOOR: null }, n = { WH: 0, FAC: 0, FLOOR: 0 };
+    const by = { WH: new Map(), FAC: new Map() }, floor = new Map(), whl = new Map(), date = { WH: null, FAC: null, FLOOR: null, WHX: null, WHF: null }, n = { WH: 0, FAC: 0, FLOOR: 0 };
     const add = (m, r, c) => {
       const o = m.get(c) || { qty: 0, sets: null, pcs: null, unit: r.unit, name: r.name };
       o.qty += num(r.qty);
@@ -386,11 +391,12 @@
       m.set(c, o);
     };
     DB.rows('stock_open').forEach(r => {
-      const c = str(r.code); if (!c) return;
+      const c = str(r.code); if (!c) return; if (r.grp === 'wh' && r.date && (!date.WHX || r.date > date.WHX)) date.WHX = r.date; if (INV.whSkip(r)) return;
       const sc = r.grp === 'floor' ? 'FLOOR' : r.scope === 'FAC' ? 'FAC' : 'WH';
       add(sc === 'FLOOR' ? floor : by[sc], r, c); n[sc]++;
       if (sc === 'WH' && r.grp === 'wh') add(whl, r, c);
       if (r.date && (!date[sc] || r.date > date[sc])) date[sc] = r.date;
+      if (sc === 'WH' && r.grp !== 'wh' && r.date && (!date.WHF || r.date > date.WHF) && isFloorCode(c)) date.WHF = r.date;
     });
     return { by, floor, whl, max: date, n };
   });
@@ -403,7 +409,7 @@
   /** 이 품목의 기준일 {WH, FAC}: 현장 실사가 있으면 공정 중 품목은 현장 실사일, 그 밖(원부자재 · 포장품)은 ECOUNT 기초재고 기준일.
       1.10.1: 공정 중 품목이라도 창고 입출고장에 있으면(외주에서 받아 창고에 있는 것) 창고 칸은 창고 입출고장 기준일 */
   INV.openDateFor = (m) => { const op = INV.opening(), d = op.date;
-    if (!(d.FLOOR && m && INV.inProcess(m))) return { WH: d.WH, FAC: d.FAC };
+    if (!(d.FLOOR && m && INV.inProcess(m))) return { WH: m && isFloorCode(m.code) ? floorWH(op) : d.WH, FAC: d.FAC };
     return { WH: m.code && op.whl.has(str(m.code)) ? d.WH : d.FLOOR, FAC: d.FLOOR }; };
   /** 이동 전표 등 자동 수불의 날짜: 오늘 — 단, 오늘이 기초재고 기준일 이전 · 당일이면 기준일 다음 날 (기준일 당일 수불은 기초재고에 들어 있다고 보므로) */
   INV.suggestDate = () => { const od = INV.openDates(); const t = F.today(); return !od.any || t > od.any ? t : F.addDays(od.any, 1); };
@@ -697,10 +703,15 @@
     /** 이 품목의 기준일 다음 날인가 (현장 실사 품목은 현장 실사일) */
     const after = (date, it) => counts(date, 'FAC', INV.openDateFor(it));
     /** 재고 품목: 일보의 재고 품목코드(item, 예: 포장 일보의 완제품 코드) → 코드 → 코드 연결(code_map) */
-    const itemOf = (r) => { const code = str(r.code); let item = (str(r.item) && IT.get(r.item)) || (code ? IT.get(code) : null), mapped = false;
+    const itemOf = (r) => { const code = str(r.code); const pck = r.process === 'PCK', real = (x) => (x && x.src === 'wh' ? null : x);   // 1.18.6: 재고관리파일이 만든 품목은 생산 일보의 품목으로 쓰지 않는다
+      let item = (str(r.item) && real(IT.get(r.item))) || (code ? real(IT.get(code)) : null), mapped = false;
       const src = code || str(r.part) || str(r.name);
       if (!item && src) { const mc = MAP.daily(r.process, r.division, src); if (mc) { item = IT.get(mc); mapped = !!item; } }
       if (!item && code && r.process === 'ASM') item = IT.get(ERP.cpCode(code)) || null;   // 1.18.5: 예전 버전 PC 가 올린 클릭 펜슬 코드 (끝 A) 도 같은 품목으로 센다 (코드 연결이 먼저)
+      // 1.18.6: 등록된 제품이 없어도 그 번호의 BOM 이 있으면 포장한 만큼 조립품을 뺀다 (재고관리파일을 올렸든 안 올렸든 같게). 제품 자체는 입고하지 않음
+      if (!item && code) { const w = IT.get(code), B = bomIndex().lines;
+        if (pck && (B.get(code) || B.get(up(code)) || B.get(INV.bomCode(code)))) item = { code: w ? w.code : code, name: w ? w.name : r.name, unit: 'CT', _bomOnly: !w, _noStock: true };
+        else if (w) item = Object.assign({}, w, { _noBom: true }); }   // BOM 이 없으면 알림 (matProd) 만 — 차감하지 않음
       return { item, src, mapped }; };
     // 1.13.9: 일보가 직접 만든 SG(마니라 세트) — 이 SG 만 박스 포장에서 예전처럼 차감한다 (아래 setPass)
     const madeSG = new Set(); (prodRows || []).forEach(r => { if (!r || !r.date || r.date <= openDate) return; const it = itemOf(r).item; if (it && INV.info(it).stage === 'SG') madeSG.add(it.code); });
@@ -721,8 +732,9 @@
       if (!item) { bump(diag.notItem, (r.process || '') + '|' + str(r.division) + '|' + (src || '(' + L('코드 없음', 'không mã') + ')'), pcs); resin(); return; }
       // 1.10.2: 원부자재(원재료 · 부자재 · 소모품)에는 생산량을 입고하지 않는다 — 창고 입출고장에 완제품 번호로 적힌 포장 카톤이 원부자재 품목이 되어
       //         같은 번호의 포장 일보와 겹친다. 진단(matProd)에만 일보 수량(포장은 set)을 남기고, BOM 현장 부품 차감은 예전처럼 한다.
-      const matIt = isMatItem(item);
-      if (matIt) bump(diag.matProd, item.code, setProc ? num(r.ok_qty) : pcs);
+      const matIt = isMatItem(item) || !!item._noStock;
+      if (item._bomOnly) bump(diag.notItem, (r.process || '') + '|' + str(r.division) + '|' + src, pcs); else if (matIt) bump(diag.matProd, item.code, setProc ? num(r.ok_qty) : pcs);
+      if (item._noBom) { resin(); return; }
       const unit = INV.unitN(item.unit); const spc = num(item.set_per_ct), pps = num(item.pcs_per_set);
       let sets = setProc ? num(r.ok_qty) : (pps ? pcs / pps : null);
       let mainQ = null;
@@ -807,11 +819,11 @@
       ['WH', 'FAC'].forEach(sc => op.by[sc].forEach((o, c) => { const s = get(c); if (!floorItem(s)) open(s, sc, o); }));
       op.floor.forEach((o, c) => { const s = get(c); s.floorOpen = true; open(s, 'FAC', o); });
       // 1.10.1: 공정 중 품목의 창고 칸 = 창고 입출고장 기초재고 + 그 뒤 입출고 (공장 칸은 현장 실사) — 외주에서 받아 창고에 있는 반제품
-      const odWF = { WH: od.WH, FAC: od.FLOOR };
+      const odWF = { WH: od.WH, FAC: od.FLOOR }, odN = { WH: floorWH(op), FAC: od.FAC };
       op.whl.forEach((o, c) => { const s = get(c); if (floorItem(s)) { s.whlOpen = true; open(s, 'WH', o); } });
       const apply = (t) => {
-        if (!t.code || (upTo && t.date > upTo)) return;
-        const s = get(t.code); let any = false; const odS = floorItem(s) ? (s.whlOpen ? odWF : odF) : od;
+        if (!t.code || (upTo && t.date > upTo) || INV.whSkip(t)) return;
+        const s = get(t.code); let any = false; const odS = floorItem(s) ? (s.whlOpen ? odWF : odF) : INV.groupOf(s) !== 'mat' ? Object.assign({}, od, odN) : od;
         INV.effects(t).forEach(([sc, q]) => { if (!counts(t.date, sc, odS)) return; s.by[sc] += q; any = true; });
         if (!any) return;
         const q = num(t.qty);
@@ -859,9 +871,9 @@
     const m = INV.item(code); const key = m ? m.code : str(code); const op = INV.opening();
     // 11차: 현장 실사가 있는 공정 중 품목은 현장 실사 수량 · 기준일에서 시작한다 (1.10.1: 창고 입출고장에 있으면 창고 칸은 그 기초재고 · 기준일)
     const fl = op.n.FLOOR > 0 && !!op.date.FLOOR && !!m && INV.inProcess(m); const wl = fl ? op.whl.get(key) : null;
-    const od = fl ? { WH: wl ? op.date.WH : op.date.FLOOR, FAC: op.date.FLOOR } : op.date;
+    const od = fl ? { WH: wl ? op.date.WH : op.date.FLOOR, FAC: op.date.FLOOR } : isFloorCode(key) ? Object.assign({}, op.date, { WH: floorWH(op) }) : op.date;
     const evs = [];
-    DB.rows('stock_tx').forEach(t => { const it = t.code ? INV.item(t.code) : null; if ((it ? it.code : str(t.code)) === key) evs.push(Object.assign({ _manual: true }, t)); });
+    DB.rows('stock_tx').forEach(t => { if (INV.whSkip(t)) return; const it = t.code ? INV.item(t.code) : null; if ((it ? it.code : str(t.code)) === key) evs.push(Object.assign({ _manual: true }, t)); });
     INV.prodPost().rows.forEach(t => { if (t.code === key) evs.push(t); });
     evs.sort((a, b) => String(a.date).localeCompare(String(b.date)) || ((a.kind === 'PROD' ? 0 : 1) - (b.kind === 'PROD' ? 0 : 1)));
     const ow = fl ? wl : op.by.WH.get(key), of = fl ? op.floor.get(key) : op.by.FAC.get(key);

@@ -484,7 +484,7 @@
     const st = ERP.state[sk] = Object.assign({ from: F.addDays(latest, -30), to: latest, kind: '', src: '', q: '', page: 0 }, ERP.state[sk] || {});
     const pp = INV.prodPost();
     const inG = (t) => grpOf(INV.item(t.code)) === G;
-    const manual = DB.rows('stock_tx').map(t => Object.assign({ _manual: true }, t)).filter(inG);
+    const manual = DB.rows('stock_tx').filter(t => !INV.whSkip(t)).map(t => Object.assign({ _manual: true }, t)).filter(inG);
     let rows = manual.concat(G === 'floor' ? pp.rows.filter(inG) : []).filter(t => !t.date || (t.date >= st.from && t.date <= st.to));
     if (st.kind) rows = rows.filter(t => t.kind === st.kind);
     if (st.src === 'auto') rows = rows.filter(t => !t._manual); else if (st.src === 'manual') rows = rows.filter(t => t._manual && t.src === 'manual'); else if (st.src === 'upload') rows = rows.filter(t => t._manual && t.src !== 'manual');
