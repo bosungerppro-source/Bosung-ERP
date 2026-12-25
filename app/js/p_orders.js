@@ -22,7 +22,7 @@
     const head0 = exist[0] || {};
     const H = { po_no: poNo || '', customer: head0.customer || '', country: head0.country || '', market: head0.market || '', date: head0.date || F.today(), due: head0.due || '', condition: head0.condition || '', mark: head0.mark || '' };
     const H0 = Object.assign({}, H);   // 열었을 때 값 — 기존 줄에는 사용자가 바꾼 머리글 칸만 반영한다 (줄마다 다른 수주일 · 납기를 지키기 위해)
-    const lines = exist.length ? exist.map(p => ({ _id: p._id, item_no: p.item_no || '', kind: p.kind || '', color: p.color || '', sets: p.sets, pcs: p.pcs, cs: p.cs })) : [{ item_no: '', kind: '', sets: '', pcs: '' }];
+    const lines = exist.length ? exist.map(p => ({ _id: p._id, item_no: p.item_no || '', kind: C.kindName(p), color: p.color || '', sets: p.sets, pcs: p.pcs, cs: p.cs })) : [{ item_no: '', kind: '', sets: '', pcs: '' }];
     // item -> {kind, colors}: most frequent combination in past POs first, then item_bom (the master has duplicate rows)
     const ibom = (() => {
       const cnt = new Map();
@@ -168,7 +168,7 @@
       if (st.view === 'po') {
         const mk = (k, ko, vi, t) => ({ k, ko, vi, t: t || 't' });
         // 1.13.12 (사용자 2026-10-27): 품번 수 → 품목군 (줄들의 품목군, 같은 것은 하나) · 납기는 늦은 날짜부터
-        const kindsOf = (o) => Array.from(new Set(o.lines.map(l => String(l.p.kind || '').trim()).filter(Boolean))).join(' · ');
+        const kindsOf = (o) => Array.from(new Set(o.lines.map(l => C.kindName(l.p)).filter(Boolean))).join(' · ');
         // 1.15.7 (사용자 2026-11-26 "수주목록에 세트 왼쪽에 pcs 표기해주고 세트 오른쪽에 CT 박스 수량도 표시할수있게"): pcs = 줄의 pcs 합 (상세 칸과 같음), CT = 줄의 카톤 수 (cs) 합.
         //   카톤 수가 없는 줄은 짐작하지 않는다 — 있는 줄만 더하고 '+?' · 설명, 모두 없으면 빈칸
         const ctCell = (r) => { if (!(r.cs > 0)) return ''; const t = F.n(r.cs); if (!r.csMiss) return t;
@@ -196,7 +196,7 @@
       const packs = DB.rows('prod_log').filter(r => r.process === 'PCK' && String(r.po_no) === String(o.po_no)).sort((a, b) => (b.date || '').localeCompare(a.date || ''));
       const codes = new Set(o.items.map(String));
       aside.replaceChildren(
-        h('div', { style: { display: 'flex', justifyContent: 'space-between', gap: '8px' } }, h('div', h('div', { class: 'sub' }, L('선택한 수주', 'PO đã chọn')), h('h2', { style: { margin: '2px 0 0' } }, o.po_no), h('div', { class: 'muted' }, [p.customer, p.country, o.n > 1 ? o.n + L('개 품번', ' mã hàng') : p.kind].filter(Boolean).join(' · '))), ERP.statusChip(o.st)),
+        h('div', { style: { display: 'flex', justifyContent: 'space-between', gap: '8px' } }, h('div', h('div', { class: 'sub' }, L('선택한 수주', 'PO đã chọn')), h('h2', { style: { margin: '2px 0 0' } }, o.po_no), h('div', { class: 'muted' }, [p.customer, p.country, o.n > 1 ? o.n + L('개 품번', ' mã hàng') : C.kindName(p)].filter(Boolean).join(' · '))), ERP.statusChip(o.st)),
         h('div', { class: 'form-grid', style: { gridTemplateColumns: '1fr 1fr' } },
           h('div', h('div', { class: 'sub' }, L('수량 (전체)', 'Số lượng (tổng)')), h('b', F.n(o.sets) + ' set'), h('div', { class: 'sub' }, F.n(p.pcs) + ' pcs')),
           h('div', h('div', { class: 'sub' }, L('가장 빠른 납기', 'Hạn giao sớm nhất')), h('b', F.d(p.due) || '–'), h('div', ERP.ddayChip(o.dday, o.st))),
@@ -204,7 +204,7 @@
         ERP.bar(o.prog * 100, o.st === 'late' ? 'bad' : o.st === 'done' ? 'ok' : 'info'),
         o.forced ? h('p', { class: 'help', style: { margin: '6px 0 0' } }, ERP.chip('ok', L('완료 처리 ', 'Đã đánh dấu xong ') + F.d(o.doneAt)), ' ', L('포장 실적과 상관없이 완료로 표시한 PO 입니다.', 'PO được đánh dấu xong không cần kết quả đóng gói.')) : null,
         h('div', h('h3', L('품번별 진행 (' + o.n + ')', 'Tiến độ từng mã (' + o.n + ')')),
-          ERP.simpleTable([{ label: L('품번', 'Mã hàng'), render: l => h('div', h('b', l.p.item_no || '–'), h('div', { class: 'sub' }, l.p.kind || '')) }, { label: 'set', num: 1, render: l => F.n(l.packed) + ' / ' + F.n(l.sets) }, { label: L('진행', 'Tiến độ'), render: l => h('div', { style: { minWidth: '70px' } }, ERP.bar(l.prog * 100, l.st === 'late' ? 'bad' : l.st === 'done' ? 'ok' : 'info'), h('small', { class: 'muted' }, F.n(l.prog * 100, 0) + '%')) },
+          ERP.simpleTable([{ label: L('품번', 'Mã hàng'), render: l => h('div', h('b', l.p.item_no || '–'), h('div', { class: 'sub' }, C.kindName(l.p))) }, { label: 'set', num: 1, render: l => F.n(l.packed) + ' / ' + F.n(l.sets) }, { label: L('진행', 'Tiến độ'), render: l => h('div', { style: { minWidth: '70px' } }, ERP.bar(l.prog * 100, l.st === 'late' ? 'bad' : l.st === 'done' ? 'ok' : 'info'), h('small', { class: 'muted' }, F.n(l.prog * 100, 0) + '%')) },
             { label: L('완제품 재고', 'Tồn TP'), num: 1, render: l => { const st0 = ERP.calc.stock().get(String(l.p.item_no || '')); if (!st0 || (!st0.bal && !st0.n)) return h('span', { class: 'muted' }, '–'); const rem = Math.max(0, l.sets - l.packed); const sets = st0.sets;
           const z = (v) => ERP.inv.showQty(st0, v);   // 1.15.6 (사용자 "현장재고 마이너스로 표시안되게 … 그냥 0으로"): 완제품 (현장 재고) 수량은 0 아래면 0 — 계산 (남은 수주와 비교) 은 그대로
           return h('div', { title: L('창고 ', 'Kho ') + F.n(z(st0.by.WH)) + ' / ' + L('공장 ', 'Xưởng ') + F.n(z(st0.by.FAC)) + ' ' + st0.prim }, h('b', { style: z(st0.bal) < 0 ? { color: '#B3261E' } : null }, F.n(z(st0.bal), st0.prim === 'kg' ? 1 : 0) + ' ' + st0.prim), sets !== null && sets !== undefined ? h('div', { class: 'sub', style: rem && sets >= rem ? { color: '#0E7A5F' } : null }, F.n(z(sets)) + ' set') : null); } },

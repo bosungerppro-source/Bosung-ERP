@@ -32,6 +32,9 @@
   //   예전 MRP 는 수주 set 을 카톤 개수로 풀어 카톤당 세트 수만큼 부풀었다. 결과 품목 1개 안의 세트 · 색연필 수를 세서 set · pcs 를 결과 품목 개수로 바꾼다.
   // 세트 = 단계 SG, 색연필 = 단계 WIP · WIP55 — ERP 단계 (stage · ERP CODE) 가 있는 품목만. BOM 설정에서 유형만 정한 품목 (반제품 = WIP 로 봄) 은 세지 않는다 (직접 만든 BOM 은 예전처럼 개수 그대로)
   const stageOf = (code) => { const it = ERP.inv ? ERP.inv.item(code) : null; return it && (it.stage || it.erp_code) ? ERP.inv.info(it).stage : ''; };
+  const stageCls = (code) => { const it = code && ERP.inv ? ERP.inv.item(code) : null; return it ? ERP.inv.info(it).stage : ''; };
+  /** 1.18.10: 소요량 계산 줄의 구분 이름 (r.cls) */
+  ERP.mrpClsName = (c) => (c === 'RM' || c === 'SM' || c === 'CM' ? ERP.inv.stageName(c) : c === 'asm' ? L('조립품', 'Cụm lắp') : L('세미/부품', 'Bán TP/chi tiết'));
   const isSetCode = (code) => stageOf(code) === 'SG';
   const isPenCode = (code) => { const s = stageOf(code); return s === 'WIP' || s === 'WIP55'; };
   /** code 1개 안에 test 에 맞는 품목이 몇 개인가 (맞는 품목에서 멈춤 — 세트 안의 세트 · 색연필 안의 부품은 세지 않음) */
@@ -101,6 +104,9 @@
       if (r.kind === 'raw') { const m = r.mcode ? st.get(r.mcode) : null; r.stock = m ? m.bal : null; r.unit = m ? m.prim : r.unit; }
       else { const p = avail.get(r.code); r.stock = p ? p.init : 0; }
       r.short = r.stock === null ? null : Math.max(0, r.need - r.stock);
+      // 1.18.10 (사용자 "이거 원부자재 아니다 … 부자재로 빼줘" — INSM241 · INSP18 …): 보이는 구분 = 품목 마스터의 단계 (부자재 SM · 소모품 CM), 배합표 원료 · 그 밖의 raw 는 원재료 RM. 계산 (kind · 재고 · 부족) 은 그대로
+      const stg = r.kind === 'asm' ? '' : stageCls(r.kind === 'raw' ? r.mcode : r.code);
+      r.cls = stg === 'SM' || stg === 'CM' ? stg : r.kind === 'raw' ? 'RM' : r.kind;
       return r;
     });
     // 1.15.4: 대체 자재 — 모자라는 원부자재는 같은 묶음 (mat_alt) 의 남는 재고로 메운다 (계산만, 실제 재고는 그대로). r.alt = [{code, qty}]
@@ -109,8 +115,8 @@
       const cov = ERP.inv.altCover(rawRows.map(r => ({ code: r.mcode, need: r.need, have: r.stock })), (c) => { const s = st.get(c); return s ? Math.max(0, s.bal) : 0; });
       rawRows.forEach(r => { const c = cov.get(r.mcode); if (!c) return; r.alt = c.from; r.short = Math.max(0, r.short - c.got); });
     }
-    const ord = { raw: 0, semi: 1, asm: 2 };
-    rows.sort((a, b) => ((b.short || 0) > 0) - ((a.short || 0) > 0) || (ord[a.kind] - ord[b.kind]) || String(a.code).localeCompare(String(b.code)));
+    const ord = { RM: 0, SM: 1, CM: 2, semi: 3, asm: 4 };
+    rows.sort((a, b) => ((b.short || 0) > 0) - ((a.short || 0) > 0) || (ord[a.cls] - ord[b.cls]) || String(a.code).localeCompare(String(b.code)));
     return { rows, info, unknown };
   }
   ERP.mrp = mrpCalc;
@@ -209,7 +215,9 @@
     }
     function draw() {
       const res = mrpCalc(lines, { netSemi: st.net });
-      const shortRows = res.rows.filter(r => r.short > 0); const rawShort = shortRows.filter(r => r.kind === 'raw');
+      const shortRows = res.rows.filter(r => r.short > 0); const rawShort = shortRows.filter(r => r.cls === 'RM');
+      const cnt = (rows, f) => rows.filter(f).length; const isMat = (r) => r.cls === 'RM' || r.cls === 'SM' || r.cls === 'CM'; const nm = ERP.mrpClsName;
+      const split = (rows) => ['RM', 'SM', 'CM'].filter(c => c !== 'CM' || res.rows.some(r => r.cls === 'CM')).map(c => nm(c) + ' ' + cnt(rows, r => r.cls === c)).concat(nm('semi') + ' ' + cnt(rows, r => !isMat(r))).join(' · ');
       const unmatched = res.rows.filter(r => r.kind === 'raw' && r.stock === null);
       const lineTbl = h('table', { class: 'tbl entry' }, h('thead', h('tr', ['#', L('품번 / 색상코드', 'Mã hàng / mã màu'), L('수량', 'Số lượng'), L('단위', 'Đơn vị'), L('해석', 'Nhận dạng'), ''].map(x => h('th', x)))),
         h('tbody', lines.map((l, i) => { const inf = res.info.find(x => x.code === String(l.code || '').trim()); const unk = l.code && res.unknown.indexOf(String(l.code).trim()) >= 0;
@@ -223,9 +231,9 @@
               inf.conv && inf.conv.noSet ? ERP.chip('warn', L('세트 구성 없음 — 개수 그대로 (색연필 수는 pcs 로)', 'Không có bộ — tính theo số lượng (số cây: pcs)')) : null,
               inf.alt ? ERP.chip('warn', L('비슷한 품번 BOM ', 'BOM mã gần giống ') + inf.alt) : null] : ''),
             h('td', h('button', { class: 'icon-btn', 'aria-label': 'remove', onclick: () => { lines.splice(i, 1); if (!lines.length) lines.push({ code: '', qty: '', unit: 'set' }); save(); draw(); } }, '×'))); })));
-      const view = st.view; const show = res.rows.filter(r => view === 'all' ? true : view === 'short' ? r.short > 0 : view === 'raw' ? r.kind === 'raw' : r.kind !== 'raw');
+      const view = st.view; const show = res.rows.filter(r => view === 'all' ? true : view === 'short' ? r.short > 0 : view === 'semi' ? !isMat(r) : r.cls === view);
       const altText = (r) => (r.alt && r.alt.length ? r.alt.map(a => a.code + ' ' + F.n(a.qty, r.unit === 'kg' ? 2 : 0)).join(' · ') : '');
-      const kindChip = (r) => r.kind === 'raw' ? ERP.chip('info', L('원부자재', 'NVL')) : r.kind === 'asm' ? ERP.chip('neutral', L('조립품', 'Cụm lắp')) : ERP.chip('neutral', r.part || L('세미/부품', 'Bán TP/chi tiết'));
+      const kindChip = (r) => r.cls === 'RM' ? ERP.chip('info', nm('RM')) : r.cls === 'SM' || r.cls === 'CM' ? ERP.chip('warn', nm(r.cls)) : ERP.chip('neutral', r.kind === 'asm' ? nm('asm') : r.part || nm('semi'));
       const cols = [{ label: L('구분', 'Loại'), render: kindChip }, { label: L('코드', 'Mã'), render: r => r.kind === 'raw' && !r.mcode ? h('span', { class: 'muted' }, '–') : r.code }, { label: L('품명', 'Tên'), render: r => r.name || '' },
         { label: L('소요량', 'Cần'), num: 1, render: r => F.n(r.need, r.unit === 'kg' ? 2 : 0) }, { label: L('현재 재고', 'Tồn hiện có'), num: 1, render: r => r.stock === null ? '?' : F.n(r.stock, r.unit === 'kg' ? 1 : 0) },
         { label: L('대체 자재', 'Vật tư thay thế'), render: r => altText(r) },   // 1.15.4: 같은 묶음에서 빌린 재고 (계산만)
@@ -242,12 +250,12 @@
           '"Bộ" = set của PO — nếu cấu thành (BOM) là thùng thì chia cho số bộ/thùng; BOM theo màu: số màu × số lượng → pcs. "pcs" = số cây, "ea" = số lượng của chính mã đó. Nhập nhiều mã, hệ thống cộng gộp. Dòng lấy từ PO: lấy lại cùng PO sẽ thay bằng số set còn lại, không cộng thêm. Tự động lưu.')),
         res.rows.length ? h('div', [
           h('section', { class: 'kpis', style: { margin: '14px 0' } },
-            ERP.kpi(L('소요 품목', 'Số mã cần'), F.n(res.rows.length), L('종', 'mã'), 'neutral', null, L('원부자재 ' + res.rows.filter(r => r.kind === 'raw').length + ' · 세미/부품 ' + res.rows.filter(r => r.kind !== 'raw').length, 'NVL ' + res.rows.filter(r => r.kind === 'raw').length + ' · bán TP ' + res.rows.filter(r => r.kind !== 'raw').length)),
-            ERP.kpi(L('부족 품목', 'Mã thiếu'), F.n(shortRows.length), L('종', 'mã'), shortRows.length ? 'bad' : 'ok', shortRows.length ? L('조치 필요', 'Cần xử lý') : L('모두 충분', 'Đủ hết'), L('원료 ' + rawShort.length + '종 · 세미/부품 ' + (shortRows.length - rawShort.length) + '종', 'NL ' + rawShort.length + ' · bán TP ' + (shortRows.length - rawShort.length))),
+            ERP.kpi(L('소요 품목', 'Số mã cần'), F.n(res.rows.length), L('종', 'mã'), 'neutral', null, split(res.rows)),
+            ERP.kpi(L('부족 품목', 'Mã thiếu'), F.n(shortRows.length), L('종', 'mã'), shortRows.length ? 'bad' : 'ok', shortRows.length ? L('조치 필요', 'Cần xử lý') : L('모두 충분', 'Đủ hết'), split(shortRows)),
             ERP.kpi(L('부족 원료 합계', 'Tổng NL thiếu'), F.n(rawShort.filter(r => r.unit === 'kg').reduce((a, r) => a + r.short, 0), 1), 'kg', rawShort.length ? 'warn' : 'ok', null, L('발주 필요량', 'Cần đặt mua')),
             ERP.kpi(L('재고 미매칭 원료', 'NL chưa khớp kho'), F.n(unmatched.length), L('종', 'mã'), unmatched.length ? 'warn' : 'ok', null, L('배합표 원료명 ≠ 재고 마스터', 'Tên NL khác danh mục kho'))),
-          h('div', { class: 'toolbar' }, seg('all', L('전체', 'Tất cả') + ' ' + res.rows.length), seg('short', L('부족만', 'Chỉ thiếu') + ' ' + shortRows.length), seg('raw', L('원부자재', 'NVL')), seg('semi', L('세미/부품', 'Bán TP/chi tiết')), h('span', { class: 'sp' }),
-            h('button', { class: 'btn primary', onclick: () => ERP.xl.exportAoa('mrp_shortage', cols.map(c => c.label).slice(0, 8), show.map(r => [r.kind, r.code, r.name, +r.need.toFixed(3), r.stock === null ? null : +r.stock.toFixed(2), altText(r), r.short === null ? null : +r.short.toFixed(3), r.unit])) }, L('엑셀로 내보내기', 'Xuất Excel'))),
+          h('div', { class: 'toolbar' }, seg('all', L('전체', 'Tất cả') + ' ' + res.rows.length), seg('short', L('부족만', 'Chỉ thiếu') + ' ' + shortRows.length), ['RM', 'SM', 'CM'].filter(c => c !== 'CM' || view === c || res.rows.some(r => r.cls === c)).map(c => seg(c, nm(c))), seg('semi', nm('semi')), h('span', { class: 'sp' }),
+            h('button', { class: 'btn primary', onclick: () => ERP.xl.exportAoa('mrp_shortage', cols.map(c => c.label).slice(0, 8), show.map(r => [r.cls === 'semi' && r.part ? r.part : nm(r.cls), r.code, r.name, +r.need.toFixed(3), r.stock === null ? null : +r.stock.toFixed(2), altText(r), r.short === null ? null : +r.short.toFixed(3), r.unit])) }, L('엑셀로 내보내기', 'Xuất Excel'))),
           ERP.simpleTable(cols, show, { maxH: '58vh' }),
           unmatched.length ? h('p', { class: 'help' }, L('재고 매칭 없음: ', 'Chưa khớp kho: ') + unmatched.slice(0, 8).map(r => r.name).join(', ') + (unmatched.length > 8 ? ' …' : '') + L(' — 원부자재 마스터의 영문명을 배합표의 원료명과 같게 맞추면 재고와 자동 비교됩니다.', ' — hãy đặt tên tiếng Anh trong danh mục NVL trùng tên trong công thức để tự so sánh tồn.')) : null]) : h('div', { class: 'empty' }, L('위에 품번과 수량을 입력하면 소요량·재고·부족분이 표시됩니다.', 'Nhập mã hàng và số lượng ở trên để xem nhu cầu, tồn kho và phần thiếu.')));
     }

@@ -232,7 +232,7 @@
     // 진행 중 수주 줄 (납기 순)
     const ord = ords.filter(o => C.isOpen(o) && str(o.p.item_no) && (o.sets - o.packed) > 0).map(o => {
       const due = str(o.p.due).slice(0, 10);
-      return { id: o.p._id, po: str(o.p.po_no), none: C.isPoNone(o.p.po_no), item: str(o.p.item_no), kind: str(o.p.kind), customer: str(o.p.customer), due: isDate(due) ? due : '', st: o.st, p: o.p,
+      return { id: o.p._id, po: str(o.p.po_no), none: C.isPoNone(o.p.po_no), item: str(o.p.item_no), kind: C.kindName(o.p), customer: str(o.p.customer), due: isDate(due) ? due : '', st: o.st, p: o.p,
         sets: o.sets, packed: Math.round(o.packed), rem: Math.round(o.sets - o.packed), pcs: num(o.p.pcs), color: num(o.p.color), units: ERP.mrpUnits ? ERP.mrpUnits(str(o.p.item_no)) : null };
     }).filter(o => scope === 'all' || !o.none)
       .sort((a, b) => (a.due || '9999').localeCompare(b.due || '9999') || a.po.localeCompare(b.po) || a.item.localeCompare(b.item));

@@ -88,7 +88,7 @@
       const all = C.poGroups(), s = a.status || 'open';
       let gs = all.filter(g => s === 'all' ? true : s === 'open' ? isOpen(g) : s === 'late' ? isRecentLate(g) : s === 'stale' ? isStale(g) : s === 'due_soon' ? (isOpen(g) && g.soon) : g.st === s);
       const q = String(a.query || '').trim().toLowerCase();
-      if (q) gs = gs.filter(g => (g.po_no + ' ' + (g.p.customer || '') + ' ' + g.items.join(' ') + ' ' + g.lines.map(l => l.p.kind || '').join(' ')).toLowerCase().includes(q));
+      if (q) gs = gs.filter(g => (g.po_no + ' ' + (g.p.customer || '') + ' ' + g.items.join(' ') + ' ' + g.lines.map(l => (l.p.kind || '') + ' ' + ERP.calc.kindName(l.p)).join(' ')).toLowerCase().includes(q));
       gs = urgencySort(gs);
       const open = all.filter(isOpen);
       const sb = (s === 'stale' && gs.length) ? { zero_progress: gs.filter(g => g.packed === 0).length, ge90_progress: gs.filter(g => g.prog >= 0.9).length, in_between: gs.filter(g => g.packed > 0 && g.prog < 0.9).length } : undefined;
@@ -102,7 +102,7 @@
       const packAll = DB.rows('prod_log').filter(r => r.process === 'PCK' && String(r.po_no) === String(g.po_no)).sort((x, y) => String(y.date).localeCompare(String(x.date)));
       const pack = packAll.slice(0, 12).map(r => ({ date: r.date, code: r.code, qty_sets: C.num(r.ok_qty) }));
       return { po: poRow(g), customer: clean(g.p.customer), country: clean(g.p.country), order_date: g.p.date, condition: g.p.condition, note: g.p.mark,
-        lines: g.lines.map(o => ({ item_no: o.p.item_no, kind: o.p.kind, sets: Math.round(o.sets), packed_sets: Math.round(o.packed), remaining_sets: o.forced ? 0 : Math.max(0, Math.round(o.sets - o.packed)), progress_pct: Math.round(o.prog * 100), due: o.p.due, status: o.st })),
+        lines: g.lines.map(o => ({ item_no: o.p.item_no, kind: ERP.calc.kindName(o.p) || undefined, sets: Math.round(o.sets), packed_sets: Math.round(o.packed), remaining_sets: o.forced ? 0 : Math.max(0, Math.round(o.sets - o.packed)), progress_pct: Math.round(o.prog * 100), due: o.p.due, status: o.st })),
         packing_not_matching_any_line: g.orphan || undefined, recent_packing: pack, recent_packing_total: packAll.length > pack.length ? packAll.length : undefined };
     },
 
@@ -186,7 +186,8 @@
       if (!lines.length) return { error: 'no lines to calculate (give lines[] or a po_no that still has unpacked quantity)' };
       const res = ERP.mrp(lines, { netSemi: true }); const onlyShort = a.only_short !== false;
       const shortRows = res.rows.filter(r => (r.short || 0) > 0), unknownStock = res.rows.filter(r => r.stock === null);
-      const kinds = {}; shortRows.forEach(r => { kinds[r.kind] = (kinds[r.kind] || 0) + 1; });
+      const kindOf = (r) => (r.cls === 'RM' ? 'raw' : r.cls === 'SM' || r.cls === 'CM' ? 'sub' : r.kind);   // 1.18.10: 부자재 · 소모품 = sub (화면과 같은 구분)
+      const kinds = {}; shortRows.forEach(r => { const k = kindOf(r); kinds[k] = (kinds[k] || 0) + 1; });
       const warnings = [];
       if (res.unknown.length) warnings.push('NO_BOM: no BOM/recipe found for ' + res.unknown.join(', ') + ' — requirement could not be calculated for these.');
       if (!res.rows.length && !res.unknown.length) warnings.push('NO_COMPONENTS: the BOM has no component codes or recipes for these lines, so NO requirement was calculated. This is NOT "no shortage".');
@@ -194,7 +195,7 @@
       const show = onlyShort ? shortRows : res.rows;
       return { lines, route_info: res.info.map(i => { const o = { code: i.code, route: i.route, pcs: Math.round(i.pcs), colors: i.colors }; if (i.route === 'retail' && ERP.bomFor) { const b = ERP.bomFor(i.code); if (b && b.key && b.key !== i.code) o.bom_key_used = b.key; } return o; }), unknown_items: res.unknown,
         rows_total: res.rows.length, shortage_count: shortRows.length, shortage_by_kind: kinds, stock_unknown_count: unknownStock.length, warnings,
-        rows: show.slice(0, 40).map(r => Object.assign({ code: r.code, name: r.name, kind: r.kind, unit: r.unit, need: r1(r.need), stock: r.stock === null ? null : r1(r.stock), short: r.short === null ? null : r1(r.short) },
+        rows: show.slice(0, 40).map(r => Object.assign({ code: r.code, name: r.name, kind: kindOf(r), unit: r.unit, need: r1(r.need), stock: r.stock === null ? null : r1(r.stock), short: r.short === null ? null : r1(r.short) },
           r.alt && r.alt.length ? { alternates_used: r.alt.map(a => ({ code: a.code, qty: r1(a.qty) })) } : {})),   // 1.15.4: 대체 자재 (같은 자재 · 다른 수입지 코드) 의 남는 재고로 메운 양 — 계산만
         stock_unknown: unknownStock.slice(0, 10).map(r => ({ code: r.code, name: r.name, need: r1(r.need), unit: r.unit })) };
     },

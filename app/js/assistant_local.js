@@ -406,7 +406,7 @@
     if (res.unknown_items.length) X.push(B.note(s('⚠ BOM이 없어 계산하지 못한 품번: ', '⚠ Không có BOM nên không tính được: ') + res.unknown_items.join(', ')));
     if (!res.rows_total && !res.unknown_items.length) X.push(B.note(s('⚠ 이 품번의 BOM에 부품 코드나 배합표가 없어 소요량을 계산하지 못했습니다. "부족 없음"이 아닙니다 — 제품 · BOM · 배합 화면에서 확인하세요.', '⚠ BOM của mã này chưa có mã chi tiết hoặc công thức nên không tính được nhu cầu. Đây KHÔNG phải "không thiếu" — hãy kiểm tra ở màn hình Sản phẩm · BOM.')));
     else {
-      const kinds = Object.keys(res.shortage_by_kind).map(k => ({ raw: s('원료', 'NL'), semi: s('반제품', 'BTP'), asm: s('조립품', 'Cụm') }[k] || k) + ' ' + res.shortage_by_kind[k]).join(', ');
+      const kinds = Object.keys(res.shortage_by_kind).map(k => ({ raw: s('원료', 'NL'), sub: s('부자재', 'phụ liệu'), semi: s('반제품', 'BTP'), asm: s('조립품', 'Cụm') }[k] || k) + ' ' + res.shortage_by_kind[k]).join(', ');
       X.push(B.sec(s(`소요 항목 ${c.n(res.rows_total)}개 중 부족 ${c.n(res.shortage_count)}개`, `${c.n(res.rows_total)} mục, thiếu ${c.n(res.shortage_count)} mục`) + (kinds ? ' (' + kinds + ')' : '')));
       const shown = res.rows.slice(0, 15);
       X.push(B.table([{ l: s('코드', 'Mã') }, { l: s('품명', 'Tên') }, { l: s('필요', 'Cần'), num: 1 }, { l: s('재고', 'Tồn'), num: 1 }, { l: s('부족', 'Thiếu'), num: 1 }, { l: s('단위', 'ĐV') }], shown, { more: moreTxt(res.shortage_count, shown.length, c),

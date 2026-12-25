@@ -188,7 +188,9 @@
       return m;
     });
   };
-  C.kindOf = (p) => String((p && p.kind) || '').trim() || L('미지정', 'Chưa phân');
+  /** 1.18.10 (사용자 "Glass 하고 유리용 같은거다. Glass로 합쳐줘"): 수주에 '유리용' 으로 적힌 품목군도 Glass — 저장된 수주는 그대로, 보고 세는 이름만. 비어 있으면 '' */
+  C.kindName = (p) => { const k = String((p && p.kind) || '').trim(); return /^(유리용?|glass)$/i.test(k) ? 'Glass' : k; };
+  C.kindOf = (p) => C.kindName(p) || L('미지정', 'Chưa phân');
   const KIND_ORDER = ['Dial', 'Mini', 'Pencil', 'Click Pencil', 'Glass', 'Mixed', 'Dial Mixed', 'Bulk'];
   /** 품목군 list in the order of the factory's own Excel dashboard, then the rest */
   C.poKinds = function () {
